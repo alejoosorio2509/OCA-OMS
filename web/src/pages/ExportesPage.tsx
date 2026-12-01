@@ -38,7 +38,7 @@ export function ExportesPage() {
   const [backlogJobs, setBacklogJobs] = useState<BacklogJobOption[]>([]);
   const [selectedJobId, setSelectedJobId] = useState("");
   const [loading, setLoading] = useState<
-    "" | "general" | "devoluciones" | "historial" | "levantamiento" | "novedadesEnel" | "solCdsNuevos" | "pausadoEjecucion"
+    "" | "general" | "devoluciones" | "historial" | "levantamiento" | "novedadesEnel" | "solCdsNuevos" | "solCdsNuevosCsv" | "pausadoEjecucion"
   >("");
   const [error, setError] = useState<string | null>(null);
 
@@ -64,7 +64,7 @@ export function ExportesPage() {
   if (!canSolExport) return <div className="card">No autorizado.</div>;
 
   const handle = async (
-    kind: "general" | "devoluciones" | "historial" | "levantamiento" | "novedadesEnel" | "solCdsNuevos" | "pausadoEjecucion"
+    kind: "general" | "devoluciones" | "historial" | "levantamiento" | "novedadesEnel" | "solCdsNuevos" | "solCdsNuevosCsv" | "pausadoEjecucion"
   ) => {
     if (!token) return;
     setError(null);
@@ -94,6 +94,9 @@ export function ExportesPage() {
       }
       if (kind === "solCdsNuevos") {
         await downloadCsv(token, `/exports/sol-cds-nuevos.txt${query}`, `sol_cds_nuevos_${range}.txt`);
+      }
+      if (kind === "solCdsNuevosCsv") {
+        await downloadCsv(token, `/exports/sol-cds-nuevos.csv${query}`, `sol_cds_nuevos_formulario_${range}.csv`);
       }
     } catch {
       setError("No se pudo descargar el reporte.");
@@ -161,6 +164,9 @@ export function ExportesPage() {
           ) : null}
           <button className="btn" onClick={() => handle("solCdsNuevos")} disabled={!!loading}>
             {loading === "solCdsNuevos" ? "Generando..." : "Exportar Sol. CDS Nuevos"}
+          </button>
+          <button className="btn" onClick={() => handle("solCdsNuevosCsv")} disabled={!!loading}>
+            {loading === "solCdsNuevosCsv" ? "Generando..." : "Exportar formulario Sol. CDS Nuevos (CSV)"}
           </button>
         </div>
       </div>
