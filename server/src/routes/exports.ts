@@ -1467,6 +1467,101 @@ exportsRouter.get("/pausado-a-ejecucion.csv", requireAuth, requirePermission("EX
   res.send(csv);
 });
 
+// Exporte con lo diligenciado en el formulario de Sol. CDS Nuevos (una fila por solicitud).
+// Los encabezados usan los mismos nombres que se ven en el formulario.
+exportsRouter.get("/sol-cds-nuevos.csv", requireAuth, async (req, res) => {
+  const parsed = dateRangeSchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: "INVALID_QUERY" });
+    return;
+  }
+
+  const { dateStart, dateEnd } = parsed.data;
+  const start = dateStart ? toDateStart(dateStart) : null;
+  const end = dateEnd ? toDateEnd(dateEnd) : null;
+
+  const rows = await prisma.solCdsNuevo.findMany({
+    where:
+      start || end
+        ? { createdAt: { ...(start ? { gte: start } : {}), ...(end ? { lte: end } : {}) } }
+        : {},
+    orderBy: { createdAt: "asc" },
+    include: { createdBy: { select: { name: true } } }
+  });
+
+  const fechaBogota = (d: Date) =>
+    new Intl.DateTimeFormat("es-CO", {
+      timeZone: "America/Bogota",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }).format(d);
+
+  const headers = [
+    "REGISTRO",
+    "OT",
+    "INCREMENTO",
+    "TIPO DE ORDEN",
+    "CD",
+    "SUBESTACION_SB:ITM",
+    "CIRCUITO_STM",
+    "COD_CIRCUIT_STM",
+    "MARCA",
+    "MODELO",
+    "PUN_FISICO",
+    "DIRECCION",
+    "TER_DESC",
+    "ORG_DESC",
+    "USO_TRAFO",
+    "PROPIEDAD",
+    "TIP_RED_TRANSFORMADOR",
+    "FASE",
+    "COORDENADAS X",
+    "COORDENADAS Y",
+    "FECHA FIN NOVEDAD",
+    "DIAS DESCONTADOS",
+    "REGISTRADO POR",
+    "FECHA REGISTRO"
+  ];
+
+  // Nota: las etiquetas CIRCUITO_STM y COD_CIRCUIT_STM del formulario están intercambiadas respecto
+  // a los campos guardados (codCircuitStm / circuitoStm); aquí se respeta lo que ve el usuario.
+  const data = rows.map((r) => [
+    r.registro,
+    r.ot,
+    r.incremento,
+    r.tipoOrden,
+    r.cd,
+    r.subestacionSbItm,
+    r.codCircuitStm,
+    r.circuitoStm,
+    r.marca,
+    r.modelo,
+    r.punFisico,
+    r.direccion,
+    r.terDesc,
+    r.orgDesc,
+    r.usoTrafo,
+    r.propiedad,
+    r.tipRedTransformador,
+    r.fase,
+    r.coordenadasX,
+    r.coordenadasY,
+    r.fechaFinNovedad ? formatDateDDMMYYYY(r.fechaFinNovedad) : "",
+    r.diasDescontados,
+    r.createdBy?.name ?? "",
+    fechaBogota(r.createdAt)
+  ]);
+
+  const csv = toCsv(headers, data);
+  res.setHeader("content-type", "text/csv; charset=utf-8");
+  res.setHeader("content-disposition", `attachment; filename="sol_cds_nuevos_formulario.csv"`);
+  res.send(csv);
+});
+
 exportsRouter.get("/sol-cds-nuevos.txt", requireAuth, async (req, res) => {
   const parsed = dateRangeSchema.safeParse(req.query);
   if (!parsed.success) {
