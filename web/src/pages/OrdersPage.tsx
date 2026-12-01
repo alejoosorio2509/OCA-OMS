@@ -814,6 +814,7 @@ const NOVEDAD_OPCIONES = [
 "NO ENVIADO AL TC",
 "FUNCIONAL",
 "OT CON MÁS DE UN AGP",
+"CAMBIO DE PROPIEDAD",
 ];
 
 function NovedadModal({ order, onClose }: { order: WorkOrderListItem, onClose: () => void }) {
