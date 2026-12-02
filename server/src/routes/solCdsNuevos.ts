@@ -58,6 +58,12 @@ function cleanText(value: string) {
   return value.trim();
 }
 
+// Texto libre: el carácter "|" no se permite (se usa como separador en los exportes).
+function cleanFreeText(value: string) {
+  if (!value.includes("|")) return value.trim();
+  return value.replaceAll("|", " ").replace(/\s+/g, " ").trim();
+}
+
 function stringEqInsensitive(value: string) {
   return { equals: value, mode: "insensitive" as const };
 }
@@ -139,20 +145,20 @@ solCdsNuevosRouter.post("/", requireAuth, requirePermission("SOL_CDS_NUEVOS"), a
 
   const data = {
     ...parsed.data,
-    ot: cleanText(parsed.data.ot),
-    incremento: cleanText(parsed.data.incremento),
-    cd: cleanText(parsed.data.cd),
+    ot: cleanFreeText(parsed.data.ot),
+    incremento: cleanFreeText(parsed.data.incremento),
+    cd: cleanFreeText(parsed.data.cd),
     subestacionSbItm: cleanText(parsed.data.subestacionSbItm),
     codCircuitStm: cleanText(parsed.data.codCircuitStm),
     circuitoStm: cleanText(parsed.data.circuitoStm),
     marca: cleanText(parsed.data.marca),
     modelo: cleanText(parsed.data.modelo),
-    punFisico: cleanText(parsed.data.punFisico),
-    direccion: cleanText(parsed.data.direccion),
+    punFisico: cleanFreeText(parsed.data.punFisico),
+    direccion: cleanFreeText(parsed.data.direccion),
     terDesc: cleanText(parsed.data.terDesc),
     orgDesc: cleanText(parsed.data.orgDesc),
-    coordenadasX: cleanText(parsed.data.coordenadasX),
-    coordenadasY: cleanText(parsed.data.coordenadasY)
+    coordenadasX: cleanFreeText(parsed.data.coordenadasX),
+    coordenadasY: cleanFreeText(parsed.data.coordenadasY)
   };
 
   const [subOk, codOk, circuitoOk, marcaOk, modeloOk, terOk, orgOk] = await Promise.all([
