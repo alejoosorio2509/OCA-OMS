@@ -1657,7 +1657,7 @@ exportsRouter.get("/sol-cds-nuevos.txt", requireAuth, async (req, res) => {
       utm ? String(utm.easting) : "",
       utm ? String(utm.northing) : "",
       "0",
-      today,
+      createdAt,
       "|",
       lFlag
     ].map((v, idx) => (idx === 22 ? pipeEscapeKeepBars(v) : pipeEscape(v)));
