@@ -10,6 +10,9 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 
+// El carácter "|" no se permite en los campos de texto libre (se usa como separador en los exportes).
+const noPipe = (value: string) => value.replaceAll("|", "");
+
 export function SolCdsNuevosPage() {
   const { token, user } = useAuth();
   const canSolCdsNuevos = user?.role === "ADMIN" || !!user?.canSolCdsNuevos;
@@ -215,11 +218,11 @@ export function SolCdsNuevosPage() {
       <form onSubmit={onSubmit} className="upload-form" style={{ marginTop: 12 }}>
         <div className="field">
           <label>OT</label>
-          <input value={form.ot} onChange={(e) => setForm({ ...form, ot: e.target.value })} disabled={disabled} />
+          <input value={form.ot} onChange={(e) => setForm({ ...form, ot: noPipe(e.target.value) })} disabled={disabled} />
         </div>
         <div className="field">
           <label>INCREMENTO</label>
-          <input value={form.incremento} onChange={(e) => setForm({ ...form, incremento: e.target.value })} disabled={disabled} />
+          <input value={form.incremento} onChange={(e) => setForm({ ...form, incremento: noPipe(e.target.value) })} disabled={disabled} />
         </div>
         <div className="field">
           <label>TIPO DE ORDEN</label>
@@ -237,14 +240,14 @@ export function SolCdsNuevosPage() {
         </div>
         <div className="field">
           <label>CD</label>
-          <input value={form.cd} onChange={(e) => setForm({ ...form, cd: e.target.value })} disabled={disabled} />
+          <input value={form.cd} onChange={(e) => setForm({ ...form, cd: noPipe(e.target.value) })} disabled={disabled} />
         </div>
 
         <div className="field">
           <label>SUBESTACION_SB:ITM</label>
           <input
             value={form.subestacionSbItm}
-            onChange={(e) => setForm({ ...form, subestacionSbItm: e.target.value })}
+            onChange={(e) => setForm({ ...form, subestacionSbItm: noPipe(e.target.value) })}
             onBlur={() => {
               if (!options) return;
               const next = normalizeFromOptions(form.subestacionSbItm, options.subestaciones);
@@ -259,7 +262,7 @@ export function SolCdsNuevosPage() {
           <label>CIRCUITO_STM</label>
           <input
             value={form.codCircuitStm}
-            onChange={(e) => setForm({ ...form, codCircuitStm: e.target.value })}
+            onChange={(e) => setForm({ ...form, codCircuitStm: noPipe(e.target.value) })}
             onBlur={() => {
               if (!options) return;
               const next = normalizeFromOptions(form.codCircuitStm, options.codCircuitStm);
@@ -274,7 +277,7 @@ export function SolCdsNuevosPage() {
           <label>COD_CIRCUIT_STM</label>
           <input
             value={form.circuitoStm}
-            onChange={(e) => setForm({ ...form, circuitoStm: e.target.value })}
+            onChange={(e) => setForm({ ...form, circuitoStm: noPipe(e.target.value) })}
             onBlur={() => {
               if (!options) return;
               const next = normalizeFromOptions(form.circuitoStm, options.circuitoStm);
@@ -290,7 +293,7 @@ export function SolCdsNuevosPage() {
           <label>MARCA</label>
           <input
             value={form.marca}
-            onChange={(e) => setForm({ ...form, marca: e.target.value })}
+            onChange={(e) => setForm({ ...form, marca: noPipe(e.target.value) })}
             onBlur={() => {
               if (!options) return;
               const next = normalizeFromOptions(form.marca, options.marcas);
@@ -305,7 +308,7 @@ export function SolCdsNuevosPage() {
           <label>MODELO</label>
           <input
             value={form.modelo}
-            onChange={(e) => setForm({ ...form, modelo: e.target.value })}
+            onChange={(e) => setForm({ ...form, modelo: noPipe(e.target.value) })}
             onBlur={() => {
               if (!options) return;
               const next = normalizeFromOptions(form.modelo, options.modelos);
@@ -319,18 +322,18 @@ export function SolCdsNuevosPage() {
 
         <div className="field">
           <label>PUN_FISICO</label>
-          <input value={form.punFisico} onChange={(e) => setForm({ ...form, punFisico: e.target.value })} disabled={disabled} />
+          <input value={form.punFisico} onChange={(e) => setForm({ ...form, punFisico: noPipe(e.target.value) })} disabled={disabled} />
         </div>
         <div className="field">
           <label>DIRECCION</label>
-          <input value={form.direccion} onChange={(e) => setForm({ ...form, direccion: e.target.value })} disabled={disabled} />
+          <input value={form.direccion} onChange={(e) => setForm({ ...form, direccion: noPipe(e.target.value) })} disabled={disabled} />
         </div>
 
         <div className="field">
           <label>TER_DESC</label>
           <input
             value={form.terDesc}
-            onChange={(e) => setForm({ ...form, terDesc: e.target.value })}
+            onChange={(e) => setForm({ ...form, terDesc: noPipe(e.target.value) })}
             onBlur={() => {
               if (!options) return;
               const next = normalizeFromOptions(form.terDesc, options.terDesc);
@@ -345,7 +348,7 @@ export function SolCdsNuevosPage() {
           <label>ORG_DESC</label>
           <input
             value={form.orgDesc}
-            onChange={(e) => setForm({ ...form, orgDesc: e.target.value })}
+            onChange={(e) => setForm({ ...form, orgDesc: noPipe(e.target.value) })}
             onBlur={() => {
               if (!options) return;
               const next = normalizeFromOptions(form.orgDesc, options.orgDesc);
@@ -403,11 +406,11 @@ export function SolCdsNuevosPage() {
 
         <div className="field">
           <label>COORDENADAS X</label>
-          <input value={form.coordenadasX} onChange={(e) => setForm({ ...form, coordenadasX: e.target.value })} disabled={disabled} />
+          <input value={form.coordenadasX} onChange={(e) => setForm({ ...form, coordenadasX: noPipe(e.target.value) })} disabled={disabled} />
         </div>
         <div className="field">
           <label>COORDENADAS Y</label>
-          <input value={form.coordenadasY} onChange={(e) => setForm({ ...form, coordenadasY: e.target.value })} disabled={disabled} />
+          <input value={form.coordenadasY} onChange={(e) => setForm({ ...form, coordenadasY: noPipe(e.target.value) })} disabled={disabled} />
         </div>
 
         <div className="actions" style={{ marginTop: 12 }}>
