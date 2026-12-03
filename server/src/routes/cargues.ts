@@ -4159,8 +4159,11 @@ async function processBacklogJob(input: {
       for (const o of pausadasPorBacklog) {
         if (codigosEnArchivo.has(o.code)) continue;
         try {
+          // Última pausa real (cambio de estado hacia ON_HOLD). Se ignoran las filas de historial
+          // de otros cargues (baremo, recorrido, devoluciones...) que repiten el estado actual
+          // y no traen estado anterior.
           const ultimaPausa = await prisma.workOrderHistory.findFirst({
-            where: { workOrderId: o.id, toStatus: "ON_HOLD" },
+            where: { workOrderId: o.id, toStatus: "ON_HOLD", fromStatus: { not: null } },
             orderBy: { changedAt: "desc" },
             select: { note: true, fromStatus: true }
           });
