@@ -1572,7 +1572,9 @@ exportsRouter.get("/sol-cds-nuevos.txt", requireAuth, async (req, res) => {
   const { dateStart, dateEnd } = parsed.data;
   const start = dateStart ? toDateStart(dateStart) : null;
   const end = dateEnd ? toDateEnd(dateEnd) : null;
+  // Solo salen las solicitudes que aún NO tienen fecha fin de novedad.
   const where = {
+    fechaFinNovedad: null,
     ...(start || end
       ? {
           createdAt: {
@@ -1588,6 +1590,7 @@ exportsRouter.get("/sol-cds-nuevos.txt", requireAuth, async (req, res) => {
       where,
       orderBy: { createdAt: "asc" },
       select: {
+        createdAt: true,
         cd: true,
         subestacionSbItm: true,
         codCircuitStm: true,
@@ -1619,10 +1622,13 @@ exportsRouter.get("/sol-cds-nuevos.txt", requireAuth, async (req, res) => {
     if (!mbByDescripcionTipo.has(k) && v) mbByDescripcionTipo.set(k, v);
   }
 
-  const today =
-    (dateStart ? formatYmdToDmy(dateStart) : "") ||
-    (dateEnd ? formatYmdToDmy(dateEnd) : "") ||
-    formatDateDDMMYYYY(new Date());
+  const fechaCreacionDmy = (d: Date) =>
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "America/Bogota",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric"
+    }).format(d);
   const lines: string[] = [];
   for (const r of rows) {
     const mbModelo = mbByDescripcionTipo.get(r.modelo.trim()) ?? "";
@@ -1657,7 +1663,7 @@ exportsRouter.get("/sol-cds-nuevos.txt", requireAuth, async (req, res) => {
       utm ? String(utm.easting) : "",
       utm ? String(utm.northing) : "",
       "0",
-      today,
+      fechaCreacionDmy(r.createdAt),
       "|",
       lFlag
     ].map((v, idx) => (idx === 22 ? pipeEscapeKeepBars(v) : pipeEscape(v)));
