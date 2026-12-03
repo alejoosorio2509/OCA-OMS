@@ -4141,6 +4141,65 @@ async function processBacklogJob(input: {
         rowErrors.push(`Error aplicando estado por responsable en la orden ${code}: ${msg}`);
       }
     }
+
+    // Reanudación de las órdenes que el backlog pausó y que YA NO vienen en el archivo:
+    // si salen del backlog, vuelven al estado que tenían antes de la pausa.
+    // Solo aplica si la última pausa de la orden fue la del backlog y no hay novedades
+    // ni solicitudes de CDS nuevos abiertas (esas pausas solo se levantan desde el sistema).
+    try {
+      const codigosEnArchivo = new Set(codes);
+      const pausadasPorBacklog = await prisma.workOrder.findMany({
+        where: {
+          status: "ON_HOLD",
+          history: { some: { toStatus: "ON_HOLD", note: BACKLOG_PAUSE_NOTE } }
+        },
+        select: { id: true, code: true }
+      });
+
+      for (const o of pausadasPorBacklog) {
+        if (codigosEnArchivo.has(o.code)) continue;
+        try {
+          const ultimaPausa = await prisma.workOrderHistory.findFirst({
+            where: { workOrderId: o.id, toStatus: "ON_HOLD" },
+            orderBy: { changedAt: "desc" },
+            select: { note: true, fromStatus: true }
+          });
+          if (!ultimaPausa || ultimaPausa.note !== BACKLOG_PAUSE_NOTE) continue;
+
+          const restore = ultimaPausa.fromStatus;
+          if (!restore || restore === "ON_HOLD" || restore === "DEVUELTA") continue;
+
+          const [novedadesAbiertas, solicitudesAbiertas] = await Promise.all([
+            prisma.novedad.count({ where: { workOrderId: o.id, fechaFin: null } }),
+            prisma.solCdsNuevo.count({ where: { ot: o.code, fechaFinNovedad: null } })
+          ]);
+          if (novedadesAbiertas > 0 || solicitudesAbiertas > 0) continue;
+
+          await prisma.workOrderHistory.create({
+            data: {
+              workOrderId: o.id,
+              fromStatus: "ON_HOLD",
+              toStatus: restore,
+              note: "Reanudación automática: la orden ya no viene en el cargue Backlog",
+              changedById: input.userId
+            }
+          });
+          await prisma.workOrder.update({
+            where: { id: o.id },
+            data: { status: restore, lastStatusChangeAt: new Date() }
+          });
+          resumedOrders++;
+        } catch (err) {
+          errorCount++;
+          const msg = err instanceof Error ? err.message : "UNKNOWN";
+          rowErrors.push(`Error reanudando la orden ${o.code} que ya no viene en el backlog: ${msg}`);
+        }
+      }
+    } catch (err) {
+      errorCount++;
+      const msg = err instanceof Error ? err.message : "UNKNOWN";
+      rowErrors.push(`Error buscando órdenes pausadas por backlog: ${msg}`);
+    }
   }
 
   return {
