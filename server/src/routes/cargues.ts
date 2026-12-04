@@ -158,6 +158,23 @@ function isNotFutureDate(date: Date, now: Date) {
   return date.getTime() <= now.getTime();
 }
 
+// Fechas de texto d/m/yyyy o d-m-yyyy (con hora opcional): SIEMPRE día/mes/año.
+// new Date("11/09/2026") en JavaScript lo lee como mes/día (9 de noviembre), por eso se evita.
+function parseDmyText(raw: string) {
+  const m = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(raw.trim());
+  if (!m) return null;
+  const day = parseInt(m[1], 10);
+  const month = parseInt(m[2], 10);
+  const year = parseInt(m[3], 10);
+  const hours = m[4] ? parseInt(m[4], 10) : 0;
+  const minutes = m[5] ? parseInt(m[5], 10) : 0;
+  const seconds = m[6] ? parseInt(m[6], 10) : 0;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const d = new Date(year, month - 1, day, hours, minutes, seconds);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
+  return d;
+}
+
 function parseFlexibleDateCandidates(val: unknown) {
   if (val instanceof Date) return [val];
   if (val === null || val === undefined) return [];
@@ -185,7 +202,7 @@ function parseFlexibleDateCandidates(val: unknown) {
     return Number.isNaN(d.getTime()) ? [] : [d];
   }
 
-  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:,?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(str);
+  const m = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:,?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(str);
   if (!m) {
     const d = new Date(str);
     return Number.isNaN(d.getTime()) ? [] : [d];
@@ -4618,6 +4635,8 @@ carguesRouter.post(
               if (val === null || val === undefined) return null;
               const str = String(val).trim();
               if (!str) return null;
+              const dmy = parseDmyText(str);
+              if (dmy) return dmy;
               const d = new Date(str);
               if (!isNaN(d.getTime())) return d;
               const parts = str.split(/[/\s:]/);
@@ -4874,6 +4893,8 @@ carguesRouter.post(
         if (val === null || val === undefined) return null;
         const str = String(val).trim();
         if (!str) return null;
+        const dmy = parseDmyText(str);
+        if (dmy) return dmy;
         const d = new Date(str);
         if (!Number.isNaN(d.getTime())) return d;
         const parts = str.split(/[/\s:]/);
@@ -5365,6 +5386,8 @@ carguesRouter.post(
         if (val === null || val === undefined) return null;
         const str = String(val).trim();
         if (!str) return null;
+        const dmy = parseDmyText(str);
+        if (dmy) return dmy;
         const d = new Date(str);
         if (!Number.isNaN(d.getTime())) return d;
         const parts = str.split(/[/\s:]/);
