@@ -1,3 +1,4 @@
+import { formatDateTime } from "../dateFormat";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { WorkOrderListItem, WorkOrderStatus } from "../api";
@@ -49,7 +50,7 @@ const statuses: { value: WorkOrderStatus | ""; label: string }[] = [
 function fmtDate(value: string | null) {
   if (!value) return "—";
   const d = new Date(value);
-  return d.toLocaleString();
+  return formatDateTime(d);
 }
 
 function toKebab(value: string) {
