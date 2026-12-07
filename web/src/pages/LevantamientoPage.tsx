@@ -1,3 +1,4 @@
+import { formatDateTime } from "../dateFormat";
 import { useEffect, useMemo, useState } from "react";
 import type { LevantamientoListItem } from "../api";
 import {
@@ -30,7 +31,7 @@ async function downloadCsv(token: string, path: string, filename: string) {
 function fmtDate(value: string | null) {
   if (!value) return "—";
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
+  return Number.isNaN(d.getTime()) ? value : formatDateTime(d);
 }
 
 function fmtVal(value: string | null) {
