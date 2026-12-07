@@ -309,6 +309,22 @@ function pickBestAssignedGestionByCalendar(
     return { asignacion: aCandidates[0] ?? null, gestion: gCandidates[0] ?? null };
   }
 
+  // Primero se respeta la lectura original del archivo. Solo si no es válida (fecha futura, fuera
+  // del calendario, gestión antes de la asignación o más de 400 días) se buscan alternativas con
+  // día y mes invertidos. Antes se elegía siempre el par más cercano en el tiempo, y eso cambiaba
+  // fechas que venían bien (12/02 y 12/03 pasaban a 2 y 3 de diciembre).
+  {
+    const a0 = aCandidates[0]!;
+    const g0 = gCandidates[0]!;
+    const aNum0 = calendarInicioMap.get(bogotaDateKey(a0));
+    const gNum0 = calendarFinMap.get(bogotaDateKey(g0));
+    const esFuturo = !!now && (!isNotFutureDate(a0, now) || !isNotFutureDate(g0, now));
+    if (!esFuturo && aNum0 !== undefined && gNum0 !== undefined) {
+      const diff0 = gNum0 - aNum0;
+      if (diff0 >= 0 && diff0 <= 400) return { asignacion: a0, gestion: g0 };
+    }
+  }
+
   let best: { asignacion: Date; gestion: Date } | null = null;
   let bestMs = Number.POSITIVE_INFINITY;
   let bestDiff = Number.POSITIVE_INFINITY;
