@@ -117,7 +117,7 @@ solCdsNuevosRouter.get("/options", requireAuth, requirePermission("SOL_CDS_NUEVO
 solCdsNuevosRouter.post("/", requireAuth, requirePermission("SOL_CDS_NUEVOS"), async (req, res) => {
   const bodySchema = z.object({
     ot: z.string().min(1),
-    incremento: z.string().min(1),
+    incremento: z.string().min(1).refine((v) => !v.trim().startsWith("2"), { message: "El incremento no puede empezar por 2" }),
     tipoOrden: z.enum(["Inconsistencia", "Incrementos Ex Post", "Incremento por PDL/PST", "VCR", "Levantamiento"]),
     cd: z.string().min(1).refine((v) => /tr/i.test(v), { message: "CD debe contener TR" }),
     subestacionSbItm: z.string().min(1),
