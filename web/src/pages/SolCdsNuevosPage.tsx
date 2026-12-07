@@ -14,6 +14,9 @@ import { useAuth } from "../auth";
 // El carácter "|" no se permite en los campos de texto libre (se usa como separador en los exportes).
 const noPipe = (value: string) => value.replaceAll("|", "");
 
+const INCREMENTO_EMPIEZA_POR_2_MSG =
+  "Recuerde que el incremento debe empezar por AP2000.... o ejemplo: 3086500_MHT_TERAN... en caso de empezar por 2 comunicarse con soporte";
+
 export function SolCdsNuevosPage() {
   const { token, user } = useAuth();
   const canSolCdsNuevos = user?.role === "ADMIN" || !!user?.canSolCdsNuevos;
@@ -128,6 +131,12 @@ export function SolCdsNuevosPage() {
             orgDesc: validateCatalogValue("ORG_DESC", form.orgDesc, options.orgDesc, issues)
           }
         : form;
+
+      if (form.incremento.trim().startsWith("2")) {
+        setError(INCREMENTO_EMPIEZA_POR_2_MSG);
+        setSaving(false);
+        return;
+      }
 
       if (!/tr/i.test(form.cd)) issues.push('CD (debe contener "TR")');
 
