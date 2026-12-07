@@ -1,3 +1,4 @@
+import { formatDate } from "../dateFormat";
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../auth";
 import { getGestoresSummary, listWorkOrders, type GestorSummary, type WorkOrderListItem, type WorkOrderStatus } from "../api";
@@ -430,7 +431,7 @@ export function ProgramacionPage() {
                         {statusLabels[o.status]}
                       </span>
                     </td>
-                    <td>{o.assignedAt ? new Date(o.assignedAt).toLocaleDateString() : "—"}</td>
+                    <td>{o.assignedAt ? formatDate(new Date(o.assignedAt)) : "—"}</td>
                     <td>
                       <span className="days-count">
                         {o.diasGestion ?? 0} {Math.abs(o.diasGestion ?? 0) === 1 ? "día" : "días"}
@@ -559,7 +560,7 @@ export function ProgramacionPage() {
                             {statusLabels[o.status]}
                           </span>
                         </td>
-                        <td>{o.assignedAt ? new Date(o.assignedAt).toLocaleDateString() : "—"}</td>
+                        <td>{o.assignedAt ? formatDate(new Date(o.assignedAt)) : "—"}</td>
                         <td>
                           <span className="days-count">
                             {o.diasGestion ?? 0} {Math.abs(o.diasGestion ?? 0) === 1 ? "día" : "días"}
