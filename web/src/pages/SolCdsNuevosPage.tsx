@@ -1,3 +1,4 @@
+import { formatDateTime } from "../dateFormat";
 import { useEffect, useMemo, useState } from "react";
 import {
   createSolCdsNuevo,
@@ -128,6 +129,8 @@ export function SolCdsNuevosPage() {
           }
         : form;
 
+      if (!/tr/i.test(form.cd)) issues.push('CD (debe contener "TR")');
+
       if (issues.length) {
         setError(`Valores inválidos en: ${issues.join(", ")}`);
         setSaving(false);
@@ -163,7 +166,7 @@ export function SolCdsNuevosPage() {
   const formatDate = (value: string) => {
     const d = new Date(value);
     if (Number.isNaN(d.getTime())) return value;
-    return d.toLocaleString();
+    return formatDateTime(d);
   };
 
   const finNovedadFmt = new Intl.DateTimeFormat("en-CA", {
