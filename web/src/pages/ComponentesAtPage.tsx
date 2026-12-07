@@ -1,3 +1,4 @@
+import { formatDateTime } from "../dateFormat";
 import { useEffect, useMemo, useState } from "react";
 import {
   asignarComponenteAt,
@@ -14,7 +15,7 @@ function fmtDate(value: string | null) {
   if (!value) return "—";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString();
+  return formatDateTime(d);
 }
 
 function readApiError(e: unknown) {
