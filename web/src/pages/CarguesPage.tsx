@@ -51,6 +51,9 @@ export function CarguesPage() {
     setMessage(null);
     setErrorDetails([]);
 
+    // Nombre del archivo que se está cargando, para mostrarlo en el mensaje de resultado.
+    const fileLabel = `Archivo "${file.name}": `;
+
     const formData = new FormData();
     formData.append("file", file);
     formData.append("type", uploadType);
@@ -115,7 +118,7 @@ export function CarguesPage() {
           const result = isRecord(jobObj.result) ? jobObj.result : {};
           const errorsCount = typeof result.errors === "number" ? result.errors : 0;
           const message = typeof result.message === "string" ? result.message : "Carga finalizada.";
-          setMessage({ text: message, type: errorsCount > 0 ? "error" : "success" });
+          setMessage({ text: fileLabel + message, type: errorsCount > 0 ? "error" : "success" });
           const details = Array.isArray(result.errorDetails) ? result.errorDetails : [];
           if (details.length > 0 && details.every((v: unknown) => typeof v === "string")) setErrorDetails(details as string[]);
           if (errorsCount === 0) {
@@ -129,7 +132,7 @@ export function CarguesPage() {
 
       const errorsCount = typeof obj.errors === "number" ? (obj.errors as number) : 0;
       const message = typeof obj.message === "string" ? obj.message : "Carga finalizada.";
-      setMessage({ text: message, type: errorsCount > 0 ? "error" : "success" });
+      setMessage({ text: fileLabel + message, type: errorsCount > 0 ? "error" : "success" });
 
       const details = Array.isArray(obj.errorDetails) ? obj.errorDetails : [];
       if (details.length > 0 && details.every((v) => typeof v === "string")) setErrorDetails(details as string[]);
