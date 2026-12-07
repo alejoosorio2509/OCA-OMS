@@ -176,7 +176,15 @@ function parseDmyText(raw: string) {
 }
 
 function parseFlexibleDateCandidates(val: unknown) {
-  if (val instanceof Date) return [val];
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return [];
+    // Excel (SheetJS) entrega la fecha/hora que se ve en la celda en los campos "locales" del Date
+    // (en el servidor, UTC). Se interpreta como hora de Bogotá; si no, la hora se desfasa 5 horas
+    // y las horas de madrugada caen en el día anterior.
+    return [
+      makeBogotaDate(val.getFullYear(), val.getMonth() + 1, val.getDate(), val.getHours(), val.getMinutes(), val.getSeconds())
+    ];
+  }
   if (val === null || val === undefined) return [];
   const str = String(val).trim();
   if (!str) return [];
