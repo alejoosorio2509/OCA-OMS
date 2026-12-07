@@ -1,3 +1,4 @@
+import { formatDate, formatDateTime } from "../dateFormat";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import type { WorkOrderCriticality, WorkOrderDetails, WorkOrderStatus } from "../api";
@@ -80,10 +81,10 @@ function fmtDate(value: string | null) {
   
   // Si la cadena original no tiene "T" (es solo fecha YYYY-MM-DD), mostrar solo fecha
   if (value.length <= 10 && !value.includes("T")) {
-    return d.toLocaleDateString();
+    return formatDate(d);
   }
   
-  return d.toLocaleString();
+  return formatDateTime(d);
 }
 
 function fmtStoredDate(value: string | null) {
