@@ -24,6 +24,7 @@ usersRouter.get("/", requireAuth, requirePermission("USERS"), async (_req, res) 
       canProgramacion: true,
       canLevantamiento: true,
       canSolCdsNuevos: true,
+      canRegistroFotografico: true,
       canCargues: true,
       canExportes: true,
       canUsers: true,
@@ -43,6 +44,7 @@ usersRouter.post("/", requireAuth, requirePermission("USERS"), async (req, res) 
     canProgramacion: z.boolean().optional(),
     canLevantamiento: z.boolean().optional(),
     canSolCdsNuevos: z.boolean().optional(),
+    canRegistroFotografico: z.boolean().optional(),
     canCargues: z.boolean().optional(),
     canExportes: z.boolean().optional(),
     canUsers: z.boolean().optional()
@@ -63,6 +65,7 @@ usersRouter.post("/", requireAuth, requirePermission("USERS"), async (req, res) 
     canProgramacion,
     canLevantamiento,
     canSolCdsNuevos,
+    canRegistroFotografico,
     canCargues,
     canExportes,
     canUsers
@@ -85,6 +88,7 @@ usersRouter.post("/", requireAuth, requirePermission("USERS"), async (req, res) 
       ...(canProgramacion !== undefined ? { canProgramacion } : {}),
       ...(canLevantamiento !== undefined ? { canLevantamiento } : {}),
       ...(canSolCdsNuevos !== undefined ? { canSolCdsNuevos } : {}),
+      ...(canRegistroFotografico !== undefined ? { canRegistroFotografico } : {}),
       ...(canCargues !== undefined ? { canCargues } : {}),
       ...(canExportes !== undefined ? { canExportes } : {}),
       ...(canUsers !== undefined ? { canUsers } : {})
@@ -98,6 +102,7 @@ usersRouter.post("/", requireAuth, requirePermission("USERS"), async (req, res) 
       canProgramacion: true,
       canLevantamiento: true,
       canSolCdsNuevos: true,
+      canRegistroFotografico: true,
       canCargues: true,
       canExportes: true,
       canUsers: true,
@@ -123,6 +128,7 @@ usersRouter.patch("/:id", requireAuth, requirePermission("USERS"), async (req, r
     canProgramacion: z.boolean().optional(),
     canLevantamiento: z.boolean().optional(),
     canSolCdsNuevos: z.boolean().optional(),
+    canRegistroFotografico: z.boolean().optional(),
     canCargues: z.boolean().optional(),
     canExportes: z.boolean().optional(),
     canUsers: z.boolean().optional()
@@ -160,6 +166,7 @@ usersRouter.patch("/:id", requireAuth, requirePermission("USERS"), async (req, r
       canProgramacion: true,
       canLevantamiento: true,
       canSolCdsNuevos: true,
+      canRegistroFotografico: true,
       canCargues: true,
       canExportes: true,
       canUsers: true,

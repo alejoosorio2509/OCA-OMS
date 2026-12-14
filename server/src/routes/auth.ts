@@ -31,6 +31,7 @@ authRouter.post("/login", async (req, res) => {
       canProgramacion: true,
       canLevantamiento: true,
       canSolCdsNuevos: true,
+      canRegistroFotografico: true,
       canCargues: true,
       canExportes: true,
       canUsers: true
@@ -59,6 +60,7 @@ authRouter.post("/login", async (req, res) => {
       canProgramacion: user.canProgramacion,
       canLevantamiento: user.canLevantamiento,
       canSolCdsNuevos: user.canSolCdsNuevos,
+      canRegistroFotografico: user.canRegistroFotografico,
       canCargues: user.canCargues,
       canExportes: user.canExportes,
       canUsers: user.canUsers
@@ -78,6 +80,7 @@ authRouter.get("/me", requireAuth, async (req, res) => {
       canProgramacion: true,
       canLevantamiento: true,
       canSolCdsNuevos: true,
+      canRegistroFotografico: true,
       canCargues: true,
       canExportes: true,
       canUsers: true
@@ -96,6 +99,7 @@ authRouter.get("/me", requireAuth, async (req, res) => {
     canProgramacion: user.canProgramacion,
     canLevantamiento: user.canLevantamiento,
     canSolCdsNuevos: user.canSolCdsNuevos,
+    canRegistroFotografico: user.canRegistroFotografico,
     canCargues: user.canCargues,
     canExportes: user.canExportes,
     canUsers: user.canUsers

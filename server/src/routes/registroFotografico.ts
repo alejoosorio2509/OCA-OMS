@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { createSign } from "crypto";
-import { requireAuth } from "../auth.js";
+import { requireAuth, requirePermission } from "../auth.js";
 
 // Registro fotográfico: consulta EN VIVO la hoja de Google (respuestas del formulario)
 // y devuelve los CDs diligenciados para una orden. No guarda nada en base de datos.
@@ -268,7 +268,7 @@ async function loadRows(force: boolean) {
   return rows;
 }
 
-registroFotograficoRouter.get("/cds", requireAuth, async (req, res) => {
+registroFotograficoRouter.get("/cds", requireAuth, requirePermission("REGISTRO_FOTOGRAFICO"), async (req, res) => {
   const orden = String(req.query.orden ?? "").trim();
   if (!orden) {
     res.status(400).json({ error: "ORDEN_REQUERIDA", message: "Digite el número de orden." });
