@@ -13,6 +13,7 @@ import { registroFotograficoRouter } from "./routes/registroFotografico.js";
 import path from "path";
 import { createClient } from "@supabase/supabase-js";
 import { prisma } from "./prisma.js";
+import { egressMiddleware, ensureEgressTable, startEgressFlush } from "./egressStats.js";
 
 const app = express();
 
@@ -236,6 +237,8 @@ app.use(
   })
 );
 app.use(express.json({ limit: "1mb" }));
+// Mide cuántos datos trae de Supabase cada ruta (tabla "EgressStat"; ver egressStats.ts).
+app.use(egressMiddleware);
 
 app.get("/", (_req, res) => {
   res.status(200).json({ ok: true, ...getBuildInfo() });
@@ -354,8 +357,22 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
   res.status(500).json({ error: "INTERNAL_ERROR" });
 });
 
-Promise.all([ensureLevantamientoEntregaColumns(), ensureUserPermissionColumns(), ensureCarguesCatalogTables()]).finally(() => {
+async function ensureEgressStatsTable() {
+  try {
+    await ensureEgressTable((query, ...values) => prisma.$executeRawUnsafe(query, ...values));
+  } catch (err) {
+    console.warn(`WARN egress-stats: no se pudo crear la tabla: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+Promise.all([
+  ensureLevantamientoEntregaColumns(),
+  ensureUserPermissionColumns(),
+  ensureCarguesCatalogTables(),
+  ensureEgressStatsTable()
+]).finally(() => {
   app.listen(env.PORT, "0.0.0.0", () => {
     console.log(`API listening on port ${env.PORT} (0.0.0.0)`);
   });
+  startEgressFlush();
 });
