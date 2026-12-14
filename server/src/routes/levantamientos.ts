@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../prisma.js";
+import { getCalendarRows } from "../calendarCache.js";
 import { requireAuth, requirePermission } from "../auth.js";
 
 export const levantamientosRouter = Router();
@@ -109,9 +110,7 @@ type CalendarMaps = {
 };
 
 async function loadCalendarMaps(): Promise<CalendarMaps> {
-  const calendar = await prisma.calendar.findMany({
-    select: { date: true, dayNumber: true, dayNumberFin: true }
-  });
+  const calendar = await getCalendarRows();
 
   const inicioMap = new Map<string, number>();
   const finMap = new Map<string, number>();
@@ -297,7 +296,7 @@ levantamientosRouter.get("/metrics", requireAuth, requirePermission("LEVANTAMIEN
         fechaGestion: true
       }
     }),
-    prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } })
+    getCalendarRows()
   ]);
 
   const { inicioMap, finMap } = (() => {

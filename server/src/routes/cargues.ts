@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import { requireAuth, requirePermission } from "../auth.js";
 import { prisma } from "../prisma.js";
+import { getCalendarRows } from "../calendarCache.js";
 import * as XLSX from "xlsx";
 import { parse as parseSync } from "csv-parse/sync";
 import { parse as parseStream } from "csv-parse";
@@ -961,7 +962,7 @@ async function processActualizacionCsvFile(input: {
   };
   const codigosEnArchivo = input.cleanupMissing ? new Set<string>() : null;
 
-  const calendarRows = await prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } });
+  const calendarRows = await getCalendarRows();
   const getPureDateKey = (d: Date) => {
     const y = d.getUTCFullYear();
     const m = String(d.getUTCMonth() + 1).padStart(2, "0");
@@ -1250,7 +1251,7 @@ async function processActualizacion(input: {
 
   const codigosEnArchivo = new Set<string>();
 
-  const calendarRows = await prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } });
+  const calendarRows = await getCalendarRows();
   const calendarInicioMap = new Map<string, number>();
   const calendarFinMap = new Map<string, number>();
   for (const r of calendarRows) {
@@ -2509,7 +2510,7 @@ async function processRecorridoIncrementosJob(input: {
     writeLog(`WARN: No se pudo configurar busy_timeout: ${msg}`);
   }
 
-  const calendarRows = await prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } });
+  const calendarRows = await getCalendarRows();
   const calendarInicioMap = new Map<string, number>();
   const calendarFinMap = new Map<string, number>();
   for (const r of calendarRows) {
@@ -5467,7 +5468,7 @@ carguesRouter.post(
         writeLog(`WARN: No se pudo configurar busy_timeout: ${msg}`);
       }
 
-      const calendarRows = await prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } });
+      const calendarRows = await getCalendarRows();
       const calendarInicioMap = new Map<string, number>();
       const calendarFinMap = new Map<string, number>();
       for (const r of calendarRows) {

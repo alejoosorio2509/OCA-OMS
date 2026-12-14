@@ -5,6 +5,8 @@ import { env } from "../env.js";
 import { requireAdmin, requireAnyPermission, requireAuth, requirePermission } from "../auth.js";
 import type { Prisma, WorkOrderStatus } from "@prisma/client";
 import { canTransition } from "../workOrderStateMachine.js";
+import { getCalendarRows } from "../calendarCache.js";
+import { getDataVersion } from "../dataVersion.js";
 import { createClient } from "@supabase/supabase-js";
 import multer from "multer";
 import path from "path";
@@ -365,9 +367,7 @@ async function loadCalendarMaps(): Promise<CalendarMaps> {
   // El calendario se carga desde el módulo de Cargues.
   // - dayNumber = columna "Inicio"
   // - dayNumberFin = columna "Fin" (si no existe, se usa dayNumber como fallback)
-  const calendar = await prisma.calendar.findMany({
-    select: { date: true, dayNumber: true, dayNumberFin: true }
-  });
+  const calendar = await getCalendarRows();
 
   const inicioMap = new Map<string, number>();
   const finMap = new Map<string, number>();
@@ -685,6 +685,56 @@ workOrdersRouter.get("/oportunidades", requireAuth, requirePermission("ORDERS"),
   });
   res.json(rows.map(r => r.oportunidad).filter((v): v is string => !!v));
 });
+
+
+// ---------- Cache del listado completo de órdenes (ahorro de egress) ----------
+// Cuando el listado se ordena por una columna calculada (por defecto "Fecha tentativa de gestión")
+// hay que traer TODAS las órdenes del filtro para calcular y ordenar. Antes eso se hacía en cada
+// página, orden o filtro; ahora el resultado calculado se guarda en memoria:
+//   - máximo 5 minutos,
+//   - se descarta apenas cambia cualquier dato en la base (ver dataVersion.ts),
+//   - se descarta al cambiar el día (los días pasados dependen de la fecha de hoy).
+type FullListItem = SortableListItem & WorkOrderListWithUsers;
+const FULL_LIST_TTL_MS = 5 * 60_000;
+const FULL_LIST_MAX_ENTRIES = 8;
+const FULL_LIST_MAX_ITEMS = 120_000;
+const fullListCache = new Map<string, { items: FullListItem[]; version: number; day: string; at: number }>();
+const fullListInflight = new Map<string, Promise<FullListItem[]>>();
+
+async function getFullOrderList(where: Prisma.WorkOrderWhereInput, load: () => Promise<FullListItem[]>) {
+  const key = JSON.stringify(where);
+  const version = getDataVersion();
+  const day = new Date().toDateString();
+  const hit = fullListCache.get(key);
+  if (hit && hit.version === version && hit.day === day && Date.now() - hit.at < FULL_LIST_TTL_MS) {
+    // Se mueve al final para que sea el último en descartarse.
+    fullListCache.delete(key);
+    fullListCache.set(key, hit);
+    return hit.items;
+  }
+  const pending = fullListInflight.get(key);
+  if (pending) return pending;
+  const p = load()
+    .then((items) => {
+      // Solo se guarda si nadie cambió datos mientras se calculaba.
+      if (getDataVersion() === version) {
+        fullListCache.delete(key);
+        fullListCache.set(key, { items, version, day, at: Date.now() });
+        let total = 0;
+        for (const v of fullListCache.values()) total += v.items.length;
+        for (const [k, v] of fullListCache) {
+          if (fullListCache.size <= FULL_LIST_MAX_ENTRIES && total <= FULL_LIST_MAX_ITEMS) break;
+          if (k === key) continue;
+          fullListCache.delete(k);
+          total -= v.items.length;
+        }
+      }
+      return items;
+    })
+    .finally(() => fullListInflight.delete(key));
+  fullListInflight.set(key, p);
+  return p;
+}
 
 workOrdersRouter.get("/metrics", requireAuth, requirePermission("ORDERS"), async (req, res) => {
   function toDateStart(value: string) {
@@ -1230,15 +1280,18 @@ workOrdersRouter.get("/", requireAuth, requireAnyPermission("ORDERS", "PROGRAMAC
   };
 
   if (requiresFull) {
-    const baseItems = await prisma.workOrder.findMany({
-      where,
-      include: {
-        createdBy: { select: { id: true, name: true, email: true } },
-        assignee: { select: { id: true, name: true, email: true } }
-      }
+    // Lista completa calculada, guardada en memoria unos minutos (ver getFullOrderList).
+    // Cambiar de página, de orden o de filtro de color ya no vuelve a traer todas las órdenes de Supabase.
+    let mapped = await getFullOrderList(where, async () => {
+      const baseItems = await prisma.workOrder.findMany({
+        where,
+        include: {
+          createdBy: { select: { id: true, name: true, email: true } },
+          assignee: { select: { id: true, name: true, email: true } }
+        }
+      });
+      return enrich(baseItems);
     });
-
-    let mapped = await enrich(baseItems);
 
     if (colorFilter) {
       mapped = mapped.filter((it) => {
@@ -1252,7 +1305,8 @@ workOrdersRouter.get("/", requireAuth, requireAnyPermission("ORDERS", "PROGRAMAC
       mapped = mapped.filter((it) => gestionStatuses.has(it.status) && (it.diasGestion ?? 0) > minDiasGestion);
     }
 
-    mapped.sort(compare);
+    // Copia antes de ordenar: la lista puede venir del cache y no se debe modificar.
+    mapped = [...mapped].sort(compare);
     const total = mapped.length;
     const paged = mapped.slice((page - 1) * pageSize, page * pageSize);
     res.json({ items: paged, total, page, pageSize });
@@ -1833,8 +1887,8 @@ workOrdersRouter.get("/:id", requireAuth, requirePermission("ORDERS"), async (re
     return;
   }
 
-  // Obtener calendario para cálculos
-  const calendar = await prisma.calendar.findMany();
+  // Obtener calendario para cálculos (desde memoria; ver calendarCache.ts)
+  const calendar = await getCalendarRows();
   const inicioMap = new Map<string, number>();
   const finMap = new Map<string, number>();
   const finNumberToDate = new Map<number, string>();

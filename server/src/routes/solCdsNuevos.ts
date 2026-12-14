@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../prisma.js";
+import { getCalendarRows } from "../calendarCache.js";
 import { requireAuth, requirePermission } from "../auth.js";
 
 export const solCdsNuevosRouter = Router();
@@ -28,9 +29,7 @@ function parseBogotaDateOnly(value: string) {
 }
 
 async function loadCalendarMaps() {
-  const calendar = await prisma.calendar.findMany({
-    select: { date: true, dayNumber: true, dayNumberFin: true }
-  });
+  const calendar = await getCalendarRows();
 
   const inicioMap = new Map<string, number>();
   const finMap = new Map<string, number>();

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../prisma.js";
+import { getCalendarRows } from "../calendarCache.js";
 import { requireAuth, requirePermission } from "../auth.js";
 import type { Prisma, WorkOrderStatus } from "@prisma/client";
 
@@ -347,7 +348,7 @@ exportsRouter.get("/general.csv", requireAuth, requirePermission("EXPORTES"), as
   };
 
   const [calendar, orders] = await Promise.all([
-    prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } }),
+    getCalendarRows(),
     prisma.workOrder.findMany({
       where,
       orderBy: { assignedAt: "asc" },
@@ -477,7 +478,7 @@ exportsRouter.get("/orders.csv", requireAuth, requirePermission("EXPORTES"), asy
   }
 
   const [calendar, orders] = await Promise.all([
-    prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } }),
+    getCalendarRows(),
     prisma.workOrder.findMany({
       where,
       orderBy: { updatedAt: "desc" },
@@ -808,7 +809,7 @@ exportsRouter.get("/levantamientos.csv", requireAuth, requirePermission("EXPORTE
         fechaGestion: true
       }
     }),
-    prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } })
+    getCalendarRows()
   ]);
 
   const inicioMap = new Map<string, number>();
@@ -1000,7 +1001,7 @@ exportsRouter.get("/devoluciones.csv", requireAuth, requirePermission("EXPORTES"
   const start = dateStart ? toDateStart(dateStart) : null;
   const end = dateEnd ? toDateEnd(dateEnd) : null;
 
-  const calendar = await prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } });
+  const calendar = await getCalendarRows();
   const { inicioMap, finMap } = buildCalendarMaps(calendar);
 
   const histories = await prisma.workOrderHistory.findMany({
@@ -1061,7 +1062,7 @@ exportsRouter.get("/historial.csv", requireAuth, requirePermission("EXPORTES"), 
   const start = dateStart ? toDateStart(dateStart) : null;
   const end = dateEnd ? toDateEnd(dateEnd) : null;
 
-  const calendar = await prisma.calendar.findMany({ select: { date: true, dayNumber: true, dayNumberFin: true } });
+  const calendar = await getCalendarRows();
   const { inicioMap, finMap } = buildCalendarMaps(calendar);
 
   const histories = await prisma.workOrderHistory.findMany({
