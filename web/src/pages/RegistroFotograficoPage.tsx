@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { API_URL } from "../apiUrl";
 import { useAuth } from "../auth";
 import { buildRegistroFotograficoPdf, type PdfImage, type RegistroPagina } from "../registroFotograficoPdf";
@@ -85,6 +85,16 @@ async function prepararFoto(file: File): Promise<{ imagen: PdfImage; preview: st
 
 const noPipe = (v: string) => v.replaceAll("|", "");
 
+// Botón claro para usar sobre las tarjetas blancas (el .btn-outline del sistema es para la barra oscura).
+const btnClaro: React.CSSProperties = {
+  background: "#ffffff",
+  color: "#0b3a5c",
+  border: "1px solid #0b3a5c",
+  boxShadow: "none"
+};
+
+const TIPO_MOVER = "application/x-registro-foto";
+
 export function RegistroFotograficoPage() {
   const { token } = useAuth();
   const [orden, setOrden] = useState("");
@@ -95,6 +105,7 @@ export function RegistroFotograficoPage() {
   const [buscando, setBuscando] = useState(false);
   const [generando, setGenerando] = useState(false);
   const [cargandoFoto, setCargandoFoto] = useState<string | null>(null);
+  const [arrastrando, setArrastrando] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
@@ -221,14 +232,62 @@ export function RegistroFotograficoPage() {
     setCargandoFoto(key);
     try {
       const { imagen, preview } = await prepararFoto(file);
-      const anterior = tarjetas.find((t) => t.cd === cd)?.fotos[i]?.preview;
-      if (anterior) URL.revokeObjectURL(anterior);
-      editarFoto(cd, i, { imagen, preview });
+      setTarjetas((prev) =>
+        prev.map((t) => {
+          if (t.cd !== cd) return t;
+          const anterior = t.fotos[i]?.preview;
+          if (anterior) URL.revokeObjectURL(anterior);
+          return { ...t, fotos: t.fotos.map((f, k) => (k === i ? { ...f, imagen, preview } : f)) };
+        })
+      );
+      limpiarPdf();
     } catch {
       setError(`No se pudo leer la foto ${FOTO_NOMBRES[i]} del CD ${cd}. Use una imagen JPG o PNG.`);
     } finally {
       setCargandoFoto(null);
     }
+  }
+
+  // Varias fotos a la vez: la primera va a la casilla elegida y las demás a las siguientes casillas.
+  async function onFotos(cd: string, i: number, files: File[]) {
+    const imagenes = files.filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|heic|heif|webp|bmp|gif)$/i.test(f.name));
+    if (!imagenes.length) {
+      if (files.length) setError("Solo se pueden cargar imágenes.");
+      return;
+    }
+    for (let k = 0; k < imagenes.length && i + k < FOTO_NOMBRES.length; k++) {
+      await onFoto(cd, i + k, imagenes[k]);
+    }
+  }
+
+  // Arrastrar una foto ya cargada a otra casilla del mismo CD: las intercambia (las observaciones no se mueven).
+  function intercambiarFotos(cd: string, desde: number, hacia: number) {
+    if (desde === hacia) return;
+    setTarjetas((prev) =>
+      prev.map((t) => {
+        if (t.cd !== cd) return t;
+        const fotos = t.fotos.map((f) => ({ ...f })) as Foto[];
+        const a = fotos[desde];
+        const b = fotos[hacia];
+        fotos[desde] = { ...b, observaciones: a.observaciones } as Foto;
+        fotos[hacia] = { ...a, observaciones: b.observaciones } as Foto;
+        return { ...t, fotos };
+      })
+    );
+    limpiarPdf();
+  }
+
+  function onDrop(e: React.DragEvent, cd: string, i: number) {
+    e.preventDefault();
+    setArrastrando(null);
+    const mover = e.dataTransfer.getData(TIPO_MOVER);
+    if (mover) {
+      const [cdOrigen, idx] = mover.split("|");
+      if (cdOrigen === cd) intercambiarFotos(cd, Number(idx), i);
+      else setError("Las fotos solo se pueden mover dentro del mismo CD.");
+      return;
+    }
+    void onFotos(cd, i, Array.from(e.dataTransfer.files));
   }
 
   async function generarPdf() {
@@ -312,7 +371,8 @@ export function RegistroFotograficoPage() {
           </button>
           <button
             type="button"
-            className="btn btn-outline"
+            className="btn"
+            style={btnClaro}
             disabled={buscando || !orden.trim()}
             title="Vuelve a leer la hoja de Google sin esperar"
             onClick={() => void buscar(true)}
@@ -320,7 +380,7 @@ export function RegistroFotograficoPage() {
             Actualizar
           </button>
           {tarjetas.length || ordenActual ? (
-            <button type="button" className="btn btn-outline" onClick={nuevoRegistro} disabled={generando}>
+            <button type="button" className="btn" style={btnClaro} onClick={nuevoRegistro} disabled={generando}>
               Nuevo registro
             </button>
           ) : null}
@@ -351,7 +411,7 @@ export function RegistroFotograficoPage() {
         <div className="card" key={t.cd}>
           <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
             <h3 style={{ margin: 0 }}>CD {t.cd}</h3>
-            <button type="button" className="btn btn-outline" onClick={() => quitarCd(t.cd)} disabled={generando}>
+            <button type="button" className="btn" style={btnClaro} onClick={() => quitarCd(t.cd)} disabled={generando}>
               Quitar CD
             </button>
           </div>
@@ -392,27 +452,63 @@ export function RegistroFotograficoPage() {
                   <strong>
                     {i + 1}. {nombre}
                   </strong>
-                  <div
+                  <label
+                    title="Haga clic para elegir la foto, o arrástrela aquí"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = e.dataTransfer.types.includes(TIPO_MOVER) ? "move" : "copy";
+                      if (arrastrando !== key) setArrastrando(key);
+                    }}
+                    onDragLeave={() => setArrastrando((v) => (v === key ? null : v))}
+                    onDrop={(e) => onDrop(e, t.cd, i)}
                     style={{
                       height: 170,
-                      background: "#f3f4f6",
+                      background: arrastrando === key ? "#e0ecf7" : "#f3f4f6",
+                      border: `2px dashed ${arrastrando === key ? "#0b3a5c" : "#d0d5dd"}`,
                       borderRadius: 6,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      overflow: "hidden"
+                      overflow: "hidden",
+                      cursor: "pointer",
+                      textAlign: "center",
+                      padding: 6
                     }}
                   >
                     {cargandoFoto === key ? (
                       <span>Procesando...</span>
                     ) : f.preview ? (
-                      <img src={f.preview} alt={nombre} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+                      <img
+                        src={f.preview}
+                        alt={nombre}
+                        draggable
+                        title="Arrastre la foto a otra casilla para intercambiarlas"
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(TIPO_MOVER, `${t.cd}|${i}`);
+                          e.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragEnd={() => setArrastrando(null)}
+                        style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", cursor: "grab" }}
+                      />
                     ) : (
-                      <span style={{ color: "#667085" }}>Sin foto</span>
+                      <span style={{ color: "#667085" }}>
+                        Arrastre la foto aquí
+                        <br />o haga clic para elegirla
+                      </span>
                     )}
-                  </div>
-                  <label className="btn btn-outline" style={{ textAlign: "center", cursor: "pointer" }}>
-                    {f.imagen ? "Cambiar foto" : "Cargar foto"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        void onFotos(t.cd, i, Array.from(e.target.files ?? []));
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <label className="btn" style={{ ...btnClaro, textAlign: "center", cursor: "pointer" }}>
+                    {f.imagen ? "Tomar / cambiar foto" : "Tomar foto"}
                     <input
                       type="file"
                       accept="image/*"
@@ -445,7 +541,7 @@ export function RegistroFotograficoPage() {
             {generando ? "Generando PDF..." : `Generar PDF (${tarjetas.length} ${tarjetas.length === 1 ? "CD" : "CDs"})`}
           </button>
           {pdfUrl ? (
-            <a className="btn btn-outline" href={pdfUrl} target="_blank" rel="noreferrer">
+            <a className="btn" style={{ ...btnClaro, textDecoration: "none" }} href={pdfUrl} target="_blank" rel="noreferrer">
               Abrir PDF para imprimir
             </a>
           ) : null}
