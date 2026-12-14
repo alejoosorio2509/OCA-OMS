@@ -13,6 +13,7 @@ import { LevantamientoPage } from "./pages/LevantamientoPage";
 import { SolCdsNuevosPage } from "./pages/SolCdsNuevosPage";
 import { ComponentesAtPage } from "./pages/ComponentesAtPage";
 import { ProgramacionPage } from "./pages/ProgramacionPage";
+import { RegistroFotograficoPage } from "./pages/RegistroFotograficoPage";
 
 export default function App() {
   return (
@@ -32,6 +33,7 @@ export default function App() {
             <Route path="/cargues" element={<CarguesPage />} />
             <Route path="/exportes" element={<ExportesPage />} />
             <Route path="/programacion" element={<ProgramacionPage />} />
+            <Route path="/registro-fotografico" element={<RegistroFotograficoPage />} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
