@@ -26,6 +26,7 @@ declare module "express-serve-static-core" {
       canProgramacion: boolean;
       canLevantamiento: boolean;
       canSolCdsNuevos: boolean;
+      canRegistroFotografico: boolean;
       canCargues: boolean;
       canExportes: boolean;
       canUsers: boolean;
@@ -62,6 +63,7 @@ export type PermissionKey =
   | "PROGRAMACION"
   | "LEVANTAMIENTO"
   | "SOL_CDS_NUEVOS"
+  | "REGISTRO_FOTOGRAFICO"
   | "CARGUES"
   | "EXPORTES"
   | "USERS";
@@ -77,6 +79,7 @@ async function loadAccess(req: Request) {
       canProgramacion: true,
       canLevantamiento: true,
       canSolCdsNuevos: true,
+      canRegistroFotografico: true,
       canCargues: true,
       canExportes: true,
       canUsers: true
@@ -108,6 +111,7 @@ export function requirePermission(permission: PermissionKey) {
       (permission === "PROGRAMACION" && access.canProgramacion) ||
       (permission === "LEVANTAMIENTO" && access.canLevantamiento) ||
       (permission === "SOL_CDS_NUEVOS" && access.canSolCdsNuevos) ||
+      (permission === "REGISTRO_FOTOGRAFICO" && access.canRegistroFotografico) ||
       (permission === "CARGUES" && access.canCargues) ||
       (permission === "EXPORTES" && access.canExportes) ||
       (permission === "USERS" && access.canUsers);
@@ -143,6 +147,7 @@ export function requireAnyPermission(...permissions: PermissionKey[]) {
         (permission === "PROGRAMACION" && access.canProgramacion) ||
         (permission === "LEVANTAMIENTO" && access.canLevantamiento) ||
         (permission === "SOL_CDS_NUEVOS" && access.canSolCdsNuevos) ||
+        (permission === "REGISTRO_FOTOGRAFICO" && access.canRegistroFotografico) ||
         (permission === "CARGUES" && access.canCargues) ||
         (permission === "EXPORTES" && access.canExportes) ||
         (permission === "USERS" && access.canUsers)

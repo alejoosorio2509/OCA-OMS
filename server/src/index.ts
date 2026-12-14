@@ -32,6 +32,7 @@ async function ensureUserPermissionColumns() {
     await prisma.$executeRawUnsafe('ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "canProgramacion" BOOLEAN NOT NULL DEFAULT true');
     await prisma.$executeRawUnsafe('ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "canLevantamiento" BOOLEAN NOT NULL DEFAULT true');
     await prisma.$executeRawUnsafe('ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "canSolCdsNuevos" BOOLEAN NOT NULL DEFAULT true');
+    await prisma.$executeRawUnsafe('ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "canRegistroFotografico" BOOLEAN NOT NULL DEFAULT false');
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`WARN: No se pudo asegurar columnas de permisos de usuario: ${msg}`);
