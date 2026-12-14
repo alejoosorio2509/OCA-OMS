@@ -40,6 +40,7 @@ export function UsersPage() {
       canProgramacion?: boolean;
       canLevantamiento?: boolean;
       canSolCdsNuevos?: boolean;
+      canRegistroFotografico?: boolean;
       canCargues?: boolean;
       canExportes?: boolean;
       canUsers?: boolean;
@@ -58,6 +59,7 @@ export function UsersPage() {
   const [canProgramacion, setCanProgramacion] = useState(true);
   const [canLevantamiento, setCanLevantamiento] = useState(true);
   const [canSolCdsNuevos, setCanSolCdsNuevos] = useState(true);
+  const [canRegistroFotografico, setCanRegistroFotografico] = useState(false);
   const [canCargues, setCanCargues] = useState(true);
   const [canExportes, setCanExportes] = useState(true);
   const [canUsers, setCanUsers] = useState(false);
@@ -70,6 +72,7 @@ export function UsersPage() {
     canProgramacion?: boolean;
     canLevantamiento?: boolean;
     canSolCdsNuevos?: boolean;
+    canRegistroFotografico?: boolean;
     canCargues?: boolean;
     canExportes?: boolean;
     canUsers?: boolean;
@@ -80,6 +83,7 @@ export function UsersPage() {
     if (u.canProgramacion) parts.push("Programación");
     if (u.canLevantamiento) parts.push("Levantamiento");
     if (u.canSolCdsNuevos) parts.push("Sol. CDS Nuevos");
+    if (u.canRegistroFotografico) parts.push("Registro fotográfico");
     if (u.canCargues) parts.push("Cargues");
     if (u.canExportes) parts.push("Exportes");
     if (u.canUsers) parts.push("Usuarios");
@@ -96,6 +100,7 @@ export function UsersPage() {
       canProgramacion: boolean;
       canLevantamiento: boolean;
       canSolCdsNuevos: boolean;
+      canRegistroFotografico: boolean;
       canCargues: boolean;
       canExportes: boolean;
       canUsers: boolean;
@@ -142,6 +147,7 @@ export function UsersPage() {
         canProgramacion,
         canLevantamiento,
         canSolCdsNuevos,
+        canRegistroFotografico,
         canCargues,
         canExportes,
         canUsers
@@ -155,6 +161,7 @@ export function UsersPage() {
       setCanProgramacion(true);
       setCanLevantamiento(true);
       setCanSolCdsNuevos(true);
+      setCanRegistroFotografico(false);
       setCanCargues(true);
       setCanExportes(true);
       setCanUsers(false);
@@ -238,6 +245,10 @@ export function UsersPage() {
                   Sol. CDS Nuevos
                 </label>
                 <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <input type="checkbox" checked={canRegistroFotografico} onChange={(e) => setCanRegistroFotografico(e.target.checked)} />
+                  Registro fotográfico
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <input type="checkbox" checked={canCargues} onChange={(e) => setCanCargues(e.target.checked)} />
                   Cargues
                 </label>
@@ -276,6 +287,7 @@ export function UsersPage() {
                 <th>Programación</th>
                 <th>Levantamiento</th>
                 <th>Sol. CDS Nuevos</th>
+                <th>Registro fotográfico</th>
                 <th>Cargues</th>
                 <th>Exportes</th>
                 <th>Usuarios</th>
@@ -434,6 +446,26 @@ export function UsersPage() {
                         } catch (err) {
                           const data = getApiErrorData(err);
                           const msg = typeof data?.error === "string" ? data.error : "No se pudo actualizar el permiso de Sol. CDS Nuevos.";
+                          setError(msg);
+                          await refresh();
+                        }
+                      }}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="checkbox"
+                      checked={u.canRegistroFotografico ?? false}
+                      onChange={async (e) => {
+                        const next = e.target.checked;
+                        setError(null);
+                        patchItem(u.id, { canRegistroFotografico: next });
+                        try {
+                          await updateUser(token!, u.id, { canRegistroFotografico: next });
+                          await refresh();
+                        } catch (err) {
+                          const data = getApiErrorData(err);
+                          const msg = typeof data?.error === "string" ? data.error : "No se pudo actualizar el permiso de Registro fotográfico.";
                           setError(msg);
                           await refresh();
                         }

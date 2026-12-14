@@ -1,10 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { API_URL } from "../apiUrl";
 import { useAuth } from "../auth";
-import { buildRegistroFotograficoPdf, type PdfImage, type RegistroPagina } from "../registroFotograficoPdf";
+import {
+  buildRegistroFotograficoXlsx,
+  cortarEnLineas,
+  LINEAS_OBSERVACIONES,
+  type RegistroHoja,
+  type XlsxImage
+} from "../registroFotograficoXlsx";
 
 // Registro fotográfico: busca una orden en la hoja de Google (en vivo), deja elegir CDs,
-// cargar 4 fotos con observaciones por CD y genera un solo PDF. Nada se guarda: todo vive en memoria.
+// cargar 4 fotos con observaciones por CD y genera un Excel con una hoja por CD (la hoja se llama como el CD). Nada se guarda: todo vive en memoria.
 
 const FOTO_NOMBRES = ["ROTULO", "CD", "PLACA DE CARACTERISTICAS", "PANORAMICA"] as const;
 const MAX_LADO = 1600;
@@ -20,7 +26,7 @@ type CdHoja = {
   fecha: { dd: string; mm: string; yyyy: string } | null;
 };
 
-type Foto = { imagen: PdfImage; preview: string; observaciones: string } | { imagen: null; preview: null; observaciones: string };
+type Foto = { imagen: XlsxImage; preview: string; observaciones: string } | { imagen: null; preview: null; observaciones: string };
 
 type Tarjeta = {
   cd: string;
@@ -42,7 +48,7 @@ function hoyBogota() {
 }
 
 // Corrige la rotación de la cámara (EXIF), reduce a máx. 1600 px por lado y convierte a JPEG.
-async function prepararFoto(file: File): Promise<{ imagen: PdfImage; preview: string }> {
+async function prepararFoto(file: File): Promise<{ imagen: XlsxImage; preview: string }> {
   let source: CanvasImageSource;
   let w: number;
   let h: number;
@@ -96,7 +102,8 @@ const btnClaro: React.CSSProperties = {
 const TIPO_MOVER = "application/x-registro-foto";
 
 export function RegistroFotograficoPage() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const canRegistroFotografico = user?.role === "ADMIN" || !!user?.canRegistroFotografico;
   const [orden, setOrden] = useState("");
   const [ordenActual, setOrdenActual] = useState<string | null>(null);
   const [cdsHoja, setCdsHoja] = useState<CdHoja[]>([]);
@@ -108,24 +115,24 @@ export function RegistroFotograficoPage() {
   const [arrastrando, setArrastrando] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const pdfUrlRef = useRef<string | null>(null);
+  const [archivoUrl, setArchivoUrl] = useState<string | null>(null);
+  const archivoUrlRef = useRef<string | null>(null);
   const tarjetasRef = useRef<Tarjeta[]>([]);
   tarjetasRef.current = tarjetas;
 
-  // Libera la memoria de las vistas previas y del PDF al salir de la pantalla.
+  // Libera la memoria de las vistas previas y del Excel al salir de la pantalla.
   useEffect(
     () => () => {
       for (const t of tarjetasRef.current) for (const f of t.fotos) if (f.preview) URL.revokeObjectURL(f.preview);
-      if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
+      if (archivoUrlRef.current) URL.revokeObjectURL(archivoUrlRef.current);
     },
     []
   );
 
-  function limpiarPdf() {
-    if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
-    pdfUrlRef.current = null;
-    setPdfUrl(null);
+  function limpiarArchivo() {
+    if (archivoUrlRef.current) URL.revokeObjectURL(archivoUrlRef.current);
+    archivoUrlRef.current = null;
+    setArchivoUrl(null);
   }
 
   async function buscar(refresh = false) {
@@ -190,7 +197,7 @@ export function RegistroFotograficoPage() {
     setTarjetas(lista);
     const libre = cdsHoja.find((x) => !lista.some((t) => t.cd === x.cd));
     setCdSel(libre?.cd ?? "");
-    limpiarPdf();
+    limpiarArchivo();
   }
 
   function quitarCd(cd: string) {
@@ -198,7 +205,7 @@ export function RegistroFotograficoPage() {
     if (t) for (const f of t.fotos) if (f.preview) URL.revokeObjectURL(f.preview);
     setTarjetas(tarjetas.filter((x) => x.cd !== cd));
     if (!cdSel) setCdSel(cd);
-    limpiarPdf();
+    limpiarArchivo();
   }
 
   function nuevoRegistro() {
@@ -210,19 +217,19 @@ export function RegistroFotograficoPage() {
     setOrden("");
     setError(null);
     setAviso(null);
-    limpiarPdf();
+    limpiarArchivo();
   }
 
   function editar(cd: string, patch: Partial<Tarjeta>) {
     setTarjetas((prev) => prev.map((t) => (t.cd === cd ? { ...t, ...patch } : t)));
-    limpiarPdf();
+    limpiarArchivo();
   }
 
   function editarFoto(cd: string, i: number, patch: Partial<Foto>) {
     setTarjetas((prev) =>
       prev.map((t) => (t.cd === cd ? { ...t, fotos: t.fotos.map((f, k) => (k === i ? ({ ...f, ...patch } as Foto) : f)) } : t))
     );
-    limpiarPdf();
+    limpiarArchivo();
   }
 
   async function onFoto(cd: string, i: number, file: File | undefined) {
@@ -240,7 +247,7 @@ export function RegistroFotograficoPage() {
           return { ...t, fotos: t.fotos.map((f, k) => (k === i ? { ...f, imagen, preview } : f)) };
         })
       );
-      limpiarPdf();
+      limpiarArchivo();
     } catch {
       setError(`No se pudo leer la foto ${FOTO_NOMBRES[i]} del CD ${cd}. Use una imagen JPG o PNG.`);
     } finally {
@@ -274,7 +281,7 @@ export function RegistroFotograficoPage() {
         return { ...t, fotos };
       })
     );
-    limpiarPdf();
+    limpiarArchivo();
   }
 
   function onDrop(e: React.DragEvent, cd: string, i: number) {
@@ -290,7 +297,7 @@ export function RegistroFotograficoPage() {
     void onFotos(cd, i, Array.from(e.dataTransfer.files));
   }
 
-  async function generarPdf() {
+  async function generarExcel() {
     setError(null);
     setAviso(null);
     if (!tarjetas.length || !ordenActual) {
@@ -308,7 +315,7 @@ export function RegistroFotograficoPage() {
     }
     setGenerando(true);
     try {
-      const paginas: RegistroPagina[] = tarjetas.map((t) => ({
+      const hojas: RegistroHoja[] = tarjetas.map((t) => ({
         cd: t.cd,
         responsables: t.responsables,
         orden: ordenActual,
@@ -318,27 +325,31 @@ export function RegistroFotograficoPage() {
         direccion: t.direccion,
         barrio: t.barrio,
         finca: t.finca,
-        fotos: t.fotos.map((f, i) => ({ nombre: FOTO_NOMBRES[i], imagen: f.imagen as PdfImage, observaciones: f.observaciones }))
+        fotos: t.fotos.map((f) => ({ imagen: f.imagen as XlsxImage, observaciones: f.observaciones }))
       }));
-      const bytes = buildRegistroFotograficoPdf(paginas);
-      const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
-      limpiarPdf();
+      const bytes = buildRegistroFotograficoXlsx(hojas);
+      const blob = new Blob([bytes as BlobPart], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      });
+      limpiarArchivo();
       const url = URL.createObjectURL(blob);
-      pdfUrlRef.current = url;
-      setPdfUrl(url);
+      archivoUrlRef.current = url;
+      setArchivoUrl(url);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `RegistroFotografico_${ordenActual}.pdf`;
+      a.download = `RegistroFotografico_${ordenActual}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setAviso(`PDF generado con ${paginas.length} ${paginas.length === 1 ? "página" : "páginas"}.`);
+      setAviso(`Excel generado con ${hojas.length} ${hojas.length === 1 ? "hoja" : "hojas"} (una por CD).`);
     } catch {
-      setError("No se pudo generar el PDF.");
+      setError("No se pudo generar el Excel.");
     } finally {
       setGenerando(false);
     }
   }
+
+  if (!canRegistroFotografico) return <div className="card">No autorizado.</div>;
 
   const disponibles = cdsHoja.filter((c) => !tarjetas.some((t) => t.cd === c.cd));
 
@@ -347,7 +358,7 @@ export function RegistroFotograficoPage() {
       <div className="card">
         <h2>Registro fotográfico</h2>
         <p style={{ marginTop: 0 }}>
-          Digite la orden, elija los CDs diligenciados en el formulario, cargue las 4 fotos de cada uno y genere el PDF. Las fotos no se
+          Digite la orden, elija los CDs diligenciados en el formulario, cargue las 4 fotos de cada uno y genere el Excel (una hoja por CD). Las fotos no se
           guardan en el sistema.
         </p>
 
@@ -527,6 +538,17 @@ export function RegistroFotograficoPage() {
                       value={f.observaciones}
                       onChange={(e) => editarFoto(t.cd, i, { observaciones: e.target.value })}
                     />
+                    {(() => {
+                      // El formato tiene 15 líneas de observaciones por foto.
+                      const usadas = f.observaciones.trim() ? cortarEnLineas(f.observaciones).length : 0;
+                      const pasa = usadas > LINEAS_OBSERVACIONES;
+                      return (
+                        <small style={{ color: pasa ? "#b42318" : "#667085" }}>
+                          {usadas}/{LINEAS_OBSERVACIONES} líneas
+                          {pasa ? " — el texto que pase de 15 líneas no aparecerá en el Excel" : ""}
+                        </small>
+                      );
+                    })()}
                   </div>
                 </div>
               );
@@ -537,12 +559,17 @@ export function RegistroFotograficoPage() {
 
       {tarjetas.length ? (
         <div className="card row" style={{ alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <button type="button" className="btn btn-accent" onClick={() => void generarPdf()} disabled={generando || !!cargandoFoto}>
-            {generando ? "Generando PDF..." : `Generar PDF (${tarjetas.length} ${tarjetas.length === 1 ? "CD" : "CDs"})`}
+          <button type="button" className="btn btn-accent" onClick={() => void generarExcel()} disabled={generando || !!cargandoFoto}>
+            {generando ? "Generando Excel..." : `Generar Excel (${tarjetas.length} ${tarjetas.length === 1 ? "hoja" : "hojas"})`}
           </button>
-          {pdfUrl ? (
-            <a className="btn" style={{ ...btnClaro, textDecoration: "none" }} href={pdfUrl} target="_blank" rel="noreferrer">
-              Abrir PDF para imprimir
+          {archivoUrl && ordenActual ? (
+            <a
+              className="btn"
+              style={{ ...btnClaro, textDecoration: "none" }}
+              href={archivoUrl}
+              download={`RegistroFotografico_${ordenActual}.xlsx`}
+            >
+              Descargar de nuevo
             </a>
           ) : null}
         </div>
