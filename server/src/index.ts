@@ -9,6 +9,7 @@ import { exportsRouter } from "./routes/exports.js";
 import { levantamientosRouter } from "./routes/levantamientos.js";
 import { solCdsNuevosRouter } from "./routes/solCdsNuevos.js";
 import { componentesAtRouter } from "./routes/componentesAt.js";
+import { registroFotograficoRouter } from "./routes/registroFotografico.js";
 import path from "path";
 import { createClient } from "@supabase/supabase-js";
 import { prisma } from "./prisma.js";
@@ -341,6 +342,7 @@ app.use("/cargues", carguesRouter);
 app.use("/levantamientos", levantamientosRouter);
 app.use("/sol-cds-nuevos", solCdsNuevosRouter);
 app.use("/componentes-at", componentesAtRouter);
+app.use("/registro-fotografico", registroFotograficoRouter);
 app.use("/exports", exportsRouter);
 
 app.use((_req, res) => {
