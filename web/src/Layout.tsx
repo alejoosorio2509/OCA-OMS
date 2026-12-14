@@ -33,6 +33,7 @@ export function Layout() {
           {canOrders ? <NavLink to="/orders" end>Actualización</NavLink> : null}
           {canLevantamiento ? <NavLink to="/levantamiento">Levantamiento</NavLink> : null}
           {canSolCdsNuevos ? <NavLink to="/sol-cds-nuevos">Sol. CDS Nuevos</NavLink> : null}
+          {user ? <NavLink to="/registro-fotografico">Registro fotográfico</NavLink> : null}
           {canCargues ? <NavLink to="/componentes-at">Componentes AT</NavLink> : null}
           {canCargues ? <NavLink to="/cargues">Cargues</NavLink> : null}
           {canProgramacion ? <NavLink to="/programacion">Programación</NavLink> : null}
