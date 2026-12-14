@@ -8,6 +8,7 @@ export function Layout() {
   const canProgramacion = user?.role === "ADMIN" || !!user?.canProgramacion;
   const canLevantamiento = user?.role === "ADMIN" || !!user?.canLevantamiento;
   const canSolCdsNuevos = user?.role === "ADMIN" || !!user?.canSolCdsNuevos;
+  const canRegistroFotografico = user?.role === "ADMIN" || !!user?.canRegistroFotografico;
   const canCargues = user?.role === "ADMIN" || !!user?.canCargues;
   const canExportes = !!user;
   const canUsers = user?.role === "ADMIN" || !!user?.canUsers;
@@ -33,7 +34,7 @@ export function Layout() {
           {canOrders ? <NavLink to="/orders" end>Actualización</NavLink> : null}
           {canLevantamiento ? <NavLink to="/levantamiento">Levantamiento</NavLink> : null}
           {canSolCdsNuevos ? <NavLink to="/sol-cds-nuevos">Sol. CDS Nuevos</NavLink> : null}
-          {user ? <NavLink to="/registro-fotografico">Registro fotográfico</NavLink> : null}
+          {canRegistroFotografico ? <NavLink to="/registro-fotografico">Registro fotográfico</NavLink> : null}
           {canCargues ? <NavLink to="/componentes-at">Componentes AT</NavLink> : null}
           {canCargues ? <NavLink to="/cargues">Cargues</NavLink> : null}
           {canProgramacion ? <NavLink to="/programacion">Programación</NavLink> : null}

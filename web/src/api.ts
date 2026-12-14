@@ -11,6 +11,7 @@ export type User = {
   canProgramacion?: boolean;
   canLevantamiento?: boolean;
   canSolCdsNuevos?: boolean;
+  canRegistroFotografico?: boolean;
   canCargues?: boolean;
   canExportes?: boolean;
   canUsers?: boolean;
@@ -243,6 +244,7 @@ export async function createUser(
     canProgramacion?: boolean;
     canLevantamiento?: boolean;
     canSolCdsNuevos?: boolean;
+    canRegistroFotografico?: boolean;
     canCargues?: boolean;
     canExportes?: boolean;
     canUsers?: boolean;
@@ -262,6 +264,7 @@ export async function updateUser(
     canProgramacion: boolean;
     canLevantamiento: boolean;
     canSolCdsNuevos: boolean;
+    canRegistroFotografico: boolean;
     canCargues: boolean;
     canExportes: boolean;
     canUsers: boolean;
