@@ -31,6 +31,10 @@ const HEADERS = {
 
 type HeaderKey = keyof typeof HEADERS;
 
+// Columnas de respaldo si el encabezado no se reconoce (0 = A): orden en B, CD en C.
+const COL_OT = 1;
+const COL_CD = 2;
+
 function normHeader(v: unknown) {
   return String(v ?? "")
     .normalize("NFD")
@@ -105,14 +109,45 @@ export class SheetError extends Error {
 export function findCdsForOrden(rows: unknown[][], orden: string): RegistroCd[] {
   if (!rows.length) throw new SheetError("SHEET_EMPTY", "La hoja de Google no tiene datos.");
   const header = rows[0].map(normHeader);
+  // Palabras de cada encabezado (en Google Forms el encabezado es el texto completo de la pregunta).
+  const words = rows[0].map((h) =>
+    String(h ?? "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toUpperCase()
+      .split(/[^A-Z0-9]+/)
+      .filter(Boolean)
+  );
+  const used = new Set<number>();
   const idx = {} as Record<HeaderKey, number>;
+  const pick = (i: number) => {
+    if (i >= 0) used.add(i);
+    return i;
+  };
   for (const key of Object.keys(HEADERS) as HeaderKey[]) {
     const wanted = HEADERS[key].map(normHeader);
-    idx[key] = header.findIndex((h) => wanted.includes(h));
+    // 1) Encabezado exacto.
+    let i = header.findIndex((h, k) => !used.has(k) && wanted.includes(h));
+    // 2) Para OT y CD: el encabezado contiene la palabra suelta (p. ej. "Número de CD", "OT asignada").
+    if (i < 0 && (key === "ot" || key === "cd")) {
+      i = words.findIndex((w, k) => !used.has(k) && w.includes(key.toUpperCase()));
+    }
+    // 3) Para los demás: el encabezado contiene el texto buscado (p. ej. "Fecha de ejecución de la visita").
+    if (i < 0 && key !== "ot" && key !== "cd") {
+      i = header.findIndex((h, k) => !used.has(k) && wanted.some((w) => h.includes(w)));
+    }
+    idx[key] = pick(i);
   }
+  // 4) Respaldo: la orden está en la columna B y el CD en la columna C.
+  if (idx.ot < 0 && !used.has(COL_OT)) idx.ot = pick(COL_OT);
+  if (idx.cd < 0 && !used.has(COL_CD)) idx.cd = pick(COL_CD);
   const missing = (["ot", "cd"] as HeaderKey[]).filter((k) => idx[k] < 0).map((k) => k.toUpperCase());
   if (missing.length) {
-    throw new SheetError("SHEET_HEADERS", `La hoja de Google no tiene la columna ${missing.join(" ni ")} en la fila 1.`);
+    const vistos = rows[0].map((h) => String(h ?? "").trim()).filter(Boolean).join(" | ");
+    throw new SheetError(
+      "SHEET_HEADERS",
+      `La hoja de Google no tiene la columna ${missing.join(" ni ")} en la fila 1. Encabezados encontrados: ${vistos}`
+    );
   }
 
   const target = orden.trim();
