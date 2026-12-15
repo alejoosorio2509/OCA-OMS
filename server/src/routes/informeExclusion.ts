@@ -6,11 +6,13 @@ import { loadEnrichedOrdersForReport, normalizeBogotaDay } from "./workOrders.js
 
 // INFORME DE EXCLUSIÓN POR TIEMPOS (Excel)
 // Reemplaza al export plano de historial. Criterio acordado:
-//   - Solo las NOVEDADES (con fecha inicio y fecha fin) excluyen tiempo.
+//   - Excluyen tiempo las NOVEDADES y las solicitudes de SOL. CDS NUEVOS (cerradas, con fecha fin).
 //   - Filtro del rango por FECHA DE ASIGNACIÓN de la orden.
-//   - Días gestión, días pasados y cumplimiento "del sistema" son exactamente los de la pantalla de Órdenes
-//     (ya incluyen los descuentos de devoluciones, recorridos ENEL y actividades baremo).
-// Hojas: Resumen por OT · Detalle novedades · Historial · Criterios.
+// Importante: el sistema YA descuenta esos días al cerrarlos (los suma a diasDescuento de la orden),
+// así que los "Días gestión / Días pasados / Cumplimiento" de la pantalla de Órdenes ya son los valores
+// CON exclusión. Este informe reconstruye los valores SIN exclusión sumando de vuelta esos días, y marca
+// las órdenes que cumplen solo gracias a la exclusión.
+// Hojas: Resumen por OT · Detalle exclusiones · Historial · Criterios.
 
 const ESTADOS: Record<WorkOrderStatus, string> = {
   DRAFT: "Borrador",
@@ -81,86 +83,77 @@ function hoja(encabezados: string[], filas: Celda[][], anchos: number[]) {
   return ws;
 }
 
-// ---------- Días excluidos por novedades ----------
-type NovedadRow = {
-  id: string;
-  workOrderId: string;
-  fechaInicio: Date;
-  fechaFin: Date | null;
+// ---------- Exclusiones (novedades y Sol. CDS Nuevos) ----------
+type Exclusion = {
+  tipo: "Novedad" | "Sol. CDS Nuevos";
   descripcion: string;
   detalle: string;
-  createdAt: Date;
-};
-
-type DetalleNovedad = {
-  nov: NovedadRow;
-  diasNovedad: number | null; // Fin(fecha fin) - Inicio(fecha inicio), igual que la pantalla de Órdenes
-  diasExcluye: number; // dentro de la gestión y sin contar dos veces los días que se cruzan
+  inicio: Date;
+  fin: Date | null;
+  registrada: Date;
+  diasSistema: number; // lo que el sistema descontó al cerrarla
+  diasEfectivos: number; // referencia: dentro de la gestión y sin contar dos veces los cruces
   observacion: string;
 };
 
-// Calcula, para una orden, cuántos días excluye cada novedad:
-//   - Se usa el mismo calendario que el sistema (número "Inicio" para la fecha inicio y "Fin" para la fecha fin).
-//   - Solo cuenta lo que cae entre la asignación y la gestión (o hoy si aún no se gestiona).
-//   - Si dos novedades se cruzan, los días comunes se cuentan una sola vez.
-//   - Las novedades abiertas (sin fecha fin) no excluyen, igual que en el sistema.
-function calcularNovedades(
-  novedades: NovedadRow[],
+// Calcula, para una orden, lo que descontó el sistema por cada exclusión y lo marca para revisión:
+//   - Novedad cerrada: Fin(fecha fin) - Inicio(fecha inicio) con el calendario (igual que al cerrarla).
+//   - Sol. CDS cerrada: los días que guardó el sistema al registrar la fecha fin.
+//   - Abiertas: todavía no descuentan.
+// "Días efectivos" (referencia): solo la parte dentro de la gestión y sin repetir días que se cruzan.
+function calcularExclusiones(
+  lista: Omit<Exclusion, "diasEfectivos" | "observacion">[],
   ventana: { desde: number | undefined; hasta: number | undefined },
   inicioMap: Map<string, number>,
   finMap: Map<string, number>
-): { detalle: DetalleNovedad[]; total: number } {
-  const detalle: DetalleNovedad[] = [];
-  const intervalos: { ini: number; fin: number; d: DetalleNovedad }[] = [];
-
-  for (const nov of novedades) {
-    const ini = inicioMap.get(normalizeBogotaDay(nov.fechaInicio));
-    const fin = nov.fechaFin ? finMap.get(normalizeBogotaDay(nov.fechaFin)) : undefined;
-    const d: DetalleNovedad = { nov, diasNovedad: null, diasExcluye: 0, observacion: "" };
-    detalle.push(d);
-    if (!nov.fechaFin) {
-      d.observacion = "Abierta: no excluye hasta registrar la fecha fin";
+): { detalle: Exclusion[]; totalSistema: number; totalNovedades: number; totalSolCds: number; totalEfectivo: number } {
+  const detalle: Exclusion[] = [];
+  const intervalos: { ini: number; fin: number; e: Exclusion }[] = [];
+  for (const item of lista) {
+    const e: Exclusion = { ...item, diasEfectivos: 0, observacion: "" };
+    detalle.push(e);
+    if (!item.fin) {
+      e.observacion = "Abierta: el sistema aún no la descuenta";
       continue;
     }
-    if (ini === undefined || fin === undefined) {
-      d.observacion = "Fecha fuera del calendario cargado";
+    if (e.diasSistema <= 0) {
+      e.observacion = "No descontó días";
       continue;
     }
-    d.diasNovedad = Math.max(0, fin - ini);
-    if (d.diasNovedad === 0) {
-      d.observacion = "Sin días hábiles de diferencia";
-      continue;
-    }
-    if (ventana.desde === undefined || ventana.hasta === undefined) {
-      d.observacion = "La orden no tiene fecha de asignación en el calendario";
+    const ini = inicioMap.get(normalizeBogotaDay(item.inicio));
+    const fin = finMap.get(normalizeBogotaDay(item.fin));
+    if (ini === undefined || fin === undefined || ventana.desde === undefined || ventana.hasta === undefined) {
+      e.observacion = "Descontada (no se pudo ubicar en el calendario para revisar cruces)";
       continue;
     }
     const a = Math.max(ini, ventana.desde);
     const b = Math.min(fin, ventana.hasta);
     if (b <= a) {
-      d.observacion = "Fuera del periodo de gestión de la orden";
+      e.observacion = "Revisar: fuera del periodo de gestión de la orden, pero el sistema la descontó";
       continue;
     }
-    if (a !== ini || b !== fin) d.observacion = "Recortada al periodo de gestión";
-    intervalos.push({ ini: a, fin: b, d });
+    if (a !== ini || b !== fin) e.observacion = "Revisar: parte queda fuera del periodo de gestión";
+    intervalos.push({ ini: a, fin: b, e });
   }
-
-  // Unión de intervalos: cada novedad aporta solo los días que no aportó una anterior.
   intervalos.sort((x, y) => x.ini - y.ini || x.fin - y.fin);
   let cubiertoHasta = -Infinity;
-  let total = 0;
+  let totalEfectivo = 0;
   for (const it of intervalos) {
     const desde = Math.max(it.ini, cubiertoHasta);
     const aporte = Math.max(0, it.fin - desde);
     if (aporte < it.fin - it.ini) {
-      it.d.observacion = it.d.observacion ? `${it.d.observacion}; se cruza con otra novedad` : "Se cruza con otra novedad";
+      const msg = "Revisar: se cruza con otra exclusión (esos días el sistema los descontó dos veces)";
+      it.e.observacion = it.e.observacion ? `${it.e.observacion}; ${msg}` : msg;
     }
-    it.d.diasExcluye = aporte;
-    total += aporte;
+    it.e.diasEfectivos = aporte;
+    totalEfectivo += aporte;
     cubiertoHasta = Math.max(cubiertoHasta, it.fin);
   }
-  for (const d of detalle) if (!d.observacion) d.observacion = "Excluye completa";
-  return { detalle, total };
+  for (const e of detalle) if (!e.observacion) e.observacion = "Descontada";
+  const suma = (t: Exclusion["tipo"]) => detalle.filter((e) => e.tipo === t).reduce((acc, e) => acc + e.diasSistema, 0);
+  const totalNovedades = suma("Novedad");
+  const totalSolCds = suma("Sol. CDS Nuevos");
+  return { detalle, totalSistema: totalNovedades + totalSolCds, totalNovedades, totalSolCds, totalEfectivo };
 }
 
 function toDateStartBogota(value: string) {
@@ -185,10 +178,20 @@ export async function informeExclusionHandler(req: Request, res: Response) {
   const { items, maps } = await loadEnrichedOrdersForReport({
     ...(start || end ? { assignedAt: { ...(start ? { gte: start } : {}), ...(end ? { lte: end } : {}) } } : {})
   });
-  const ids = items.map((o) => o.id);
+  const { inicioMap, finMap, maxFinNumber } = maps;
 
-  // Novedades e historial de esas órdenes (por grupos para no armar consultas gigantes).
-  const novedades: NovedadRow[] = [];
+  // Novedades, Sol. CDS Nuevos e historial de esas órdenes (por grupos para no armar consultas gigantes).
+  const novedades: { workOrderId: string; fechaInicio: Date; fechaFin: Date | null; descripcion: string; detalle: string; createdAt: Date }[] = [];
+  const solicitudes: {
+    ot: string;
+    registro: string;
+    cd: string;
+    tipoOrden: string;
+    incremento: string;
+    createdAt: Date;
+    fechaFinNovedad: Date | null;
+    diasDescontados: number;
+  }[] = [];
   const historial: {
     workOrderId: string;
     changedAt: Date;
@@ -200,16 +203,32 @@ export async function informeExclusionHandler(req: Request, res: Response) {
     fechaFin: string | null;
     changedBy: { name: string } | null;
   }[] = [];
-  for (let i = 0; i < ids.length; i += 1000) {
-    const group = ids.slice(i, i + 1000);
-    const [n, h] = await Promise.all([
+  for (let i = 0; i < items.length; i += 1000) {
+    const group = items.slice(i, i + 1000);
+    const ids = group.map((o) => o.id);
+    const codes = group.map((o) => o.code);
+    const [n, sc, h] = await Promise.all([
       prisma.novedad.findMany({
-        where: { workOrderId: { in: group } },
+        where: { workOrderId: { in: ids } },
         orderBy: [{ fechaInicio: "asc" }],
-        select: { id: true, workOrderId: true, fechaInicio: true, fechaFin: true, descripcion: true, detalle: true, createdAt: true }
+        select: { workOrderId: true, fechaInicio: true, fechaFin: true, descripcion: true, detalle: true, createdAt: true }
+      }),
+      prisma.solCdsNuevo.findMany({
+        where: { ot: { in: codes } },
+        orderBy: [{ createdAt: "asc" }],
+        select: {
+          ot: true,
+          registro: true,
+          cd: true,
+          tipoOrden: true,
+          incremento: true,
+          createdAt: true,
+          fechaFinNovedad: true,
+          diasDescontados: true
+        }
       }),
       prisma.workOrderHistory.findMany({
-        where: { workOrderId: { in: group } },
+        where: { workOrderId: { in: ids } },
         orderBy: [{ changedAt: "asc" }],
         select: {
           workOrderId: true,
@@ -225,17 +244,23 @@ export async function informeExclusionHandler(req: Request, res: Response) {
       })
     ]);
     novedades.push(...n);
+    solicitudes.push(...sc);
     historial.push(...h);
   }
 
-  const novPorOrden = new Map<string, NovedadRow[]>();
+  const novPorOrden = new Map<string, typeof novedades>();
   for (const n of novedades) {
     const list = novPorOrden.get(n.workOrderId) ?? [];
     list.push(n);
     novPorOrden.set(n.workOrderId, list);
   }
+  const solPorOt = new Map<string, typeof solicitudes>();
+  for (const sc of solicitudes) {
+    const list = solPorOt.get(sc.ot) ?? [];
+    list.push(sc);
+    solPorOt.set(sc.ot, list);
+  }
 
-  const { inicioMap, finMap, maxFinNumber } = maps;
   const hoyFin = finMap.get(normalizeBogotaDay(new Date())) ?? maxFinNumber;
   const ordenPorId = new Map(items.map((o) => [o.id, o]));
 
@@ -246,13 +271,50 @@ export async function informeExclusionHandler(req: Request, res: Response) {
   for (const o of items) {
     const desde = o.assignedAt ? inicioMap.get(normalizeBogotaDay(new Date(o.assignedAt))) : undefined;
     const hasta = o.gestionAt ? finMap.get(normalizeBogotaDay(new Date(o.gestionAt))) : hoyFin;
-    const { detalle, total } = calcularNovedades(novPorOrden.get(o.id) ?? [], { desde, hasta }, inicioMap, finMap);
 
-    const diasPasadosCon = o.diasPasados == null ? null : o.diasPasados + total;
-    const cumpleCon =
-      o.status === "EXCLUDED" ? "Cumple" : diasPasadosCon == null ? "" : diasPasadosCon >= 0 ? "Cumple" : "No cumple";
-    const diasNetos = o.diasGestion == null ? null : Math.max(0, o.diasGestion - total);
-    const excluible = o.cumplimiento === "No cumple" && cumpleCon === "Cumple";
+    const lista: Omit<Exclusion, "diasEfectivos" | "observacion">[] = [];
+    for (const n of novPorOrden.get(o.id) ?? []) {
+      let dias = 0;
+      if (n.fechaFin) {
+        const ini = inicioMap.get(normalizeBogotaDay(n.fechaInicio));
+        const fin = finMap.get(normalizeBogotaDay(n.fechaFin));
+        if (ini !== undefined && fin !== undefined) dias = Math.max(0, fin - ini);
+      }
+      lista.push({
+        tipo: "Novedad",
+        descripcion: n.descripcion,
+        detalle: n.detalle,
+        inicio: n.fechaInicio,
+        fin: n.fechaFin,
+        registrada: n.createdAt,
+        diasSistema: dias
+      });
+    }
+    for (const sc of solPorOt.get(o.code) ?? []) {
+      lista.push({
+        tipo: "Sol. CDS Nuevos",
+        descripcion: `Solicitud ${sc.registro}`,
+        detalle: [sc.tipoOrden, sc.cd ? `CD ${sc.cd}` : "", sc.incremento].filter(Boolean).join(" · "),
+        inicio: sc.createdAt,
+        fin: sc.fechaFinNovedad,
+        registrada: sc.createdAt,
+        diasSistema: sc.fechaFinNovedad ? Math.max(0, sc.diasDescontados) : 0
+      });
+    }
+    lista.sort((a, b) => a.inicio.getTime() - b.inicio.getTime());
+    const ex = calcularExclusiones(lista, { desde, hasta }, inicioMap, finMap);
+
+    // Valores del sistema = CON exclusión. Sin exclusión = sumando de vuelta los días excluidos.
+    const diasPasadosSin = o.diasPasados == null ? null : o.diasPasados - ex.totalSistema;
+    const cumpleSin =
+      o.status === "EXCLUDED" ? "Cumple" : diasPasadosSin == null ? "" : diasPasadosSin >= 0 ? "Cumple" : "No cumple";
+    const diasGestionSin =
+      o.ansOportunidad != null && diasPasadosSin != null
+        ? Math.max(0, o.ansOportunidad - diasPasadosSin)
+        : o.diasGestion == null
+          ? null
+          : o.diasGestion + ex.totalSistema;
+    const excluible = cumpleSin === "No cumple" && o.cumplimiento === "Cumple";
     if (excluible) excluibles++;
 
     filasResumen.push([
@@ -266,34 +328,38 @@ export async function informeExclusionHandler(req: Request, res: Response) {
       fecha(o.assignedAt, true),
       fecha(o.gestionAt, true),
       o.gestionAt ? null : fecha(o.fechaTentativaGestion),
+      lista.filter((e) => e.tipo === "Novedad").length,
+      lista.filter((e) => e.tipo === "Sol. CDS Nuevos").length,
+      ex.totalNovedades,
+      ex.totalSolCds,
+      ex.totalSistema,
+      ex.totalEfectivo,
+      diasGestionSin,
       o.diasGestion ?? null,
+      diasPasadosSin,
       o.diasPasados ?? null,
+      cumpleSin,
       o.cumplimiento ?? "",
-      detalle.length,
-      total,
-      diasNetos,
-      diasPasadosCon,
-      cumpleCon,
       excluible ? "Sí" : "No",
-      o.diasDevoluciones ?? 0,
       o.diasEnel ?? 0,
       o.baremoAnsCalc == null ? 0 : Math.round(o.baremoAnsCalc)
     ]);
 
-    for (const d of detalle) {
+    for (const e of ex.detalle) {
       filasDetalle.push([
         ot(o.code),
         ESTADOS[o.status] ?? o.status,
         o.gestorNombre ?? "",
-        d.nov.descripcion,
-        d.nov.detalle,
-        fecha(d.nov.fechaInicio),
-        fecha(d.nov.fechaFin),
-        d.nov.fechaFin ? "Cerrada" : "Abierta",
-        d.diasNovedad,
-        d.diasExcluye,
-        d.observacion,
-        fecha(d.nov.createdAt, true)
+        e.tipo,
+        e.descripcion,
+        e.detalle,
+        fecha(e.inicio),
+        fecha(e.fin),
+        e.fin ? "Cerrada" : "Abierta",
+        e.diasSistema,
+        e.diasEfectivos,
+        e.observacion,
+        fecha(e.registrada, true)
       ]);
     }
   }
@@ -313,8 +379,7 @@ export async function informeExclusionHandler(req: Request, res: Response) {
     ];
   });
 
-  const rango =
-    dateStart || dateEnd ? `${dateStart || "inicio"} a ${dateEnd || "hoy"}` : "todas las órdenes";
+  const rango = dateStart || dateEnd ? `${dateStart || "inicio"} a ${dateEnd || "hoy"}` : "todas las órdenes";
   const criterios: Celda[][] = [
     ["Informe", "Exclusión de órdenes por tiempos"],
     ["Generado", fecha(new Date(), true)],
@@ -322,14 +387,24 @@ export async function informeExclusionHandler(req: Request, res: Response) {
     ["Órdenes", items.length],
     ["Órdenes excluibles por tiempos", excluibles],
     ["", ""],
-    ["Qué excluye tiempo", "Solo las novedades con fecha inicio y fecha fin."],
-    ["Días de una novedad", "Se cuentan con el calendario cargado: número 'Fin' de la fecha fin menos número 'Inicio' de la fecha inicio (igual que la pantalla de Órdenes)."],
-    ["Días que excluye", "Solo la parte de la novedad que cae entre la asignación y la gestión (o hoy si no se ha gestionado). Si dos novedades se cruzan, esos días cuentan una sola vez."],
-    ["Novedades abiertas", "No excluyen tiempo hasta que se registre la fecha fin."],
-    ["Valores del sistema", "Días gestión, días pasados y cumplimiento son los mismos de la pantalla de Órdenes; ya descuentan devoluciones, recorridos ENEL y actividades baremo (columnas informativas al final del resumen)."],
-    ["Días gestión netos", "Días gestión del sistema menos días excluidos por novedades (mínimo 0)."],
-    ["Días pasados con exclusión", "Días pasados del sistema más días excluidos. Positivo o cero = a tiempo."],
-    ["Excluible por tiempos", "Sí = la orden NO cumple según el sistema, pero SÍ cumple al excluir los días de novedades."]
+    ["Qué excluye tiempo", "Las novedades y las solicitudes de Sol. CDS Nuevos, cuando ya tienen fecha fin."],
+    [
+      "Cómo las aplica el sistema",
+      "Al registrar la fecha fin, el sistema suma esos días al descuento de la orden. Por eso los valores '(sistema)' de este informe y de la pantalla de Órdenes ya son CON exclusión."
+    ],
+    ["Días de una novedad", "Número 'Fin' de la fecha fin menos número 'Inicio' de la fecha inicio en el calendario cargado (igual que al cerrarla)."],
+    ["Días de una Sol. CDS Nuevos", "Los días que guardó el sistema al registrar la fecha fin (desde la fecha de registro de la solicitud)."],
+    ["Abiertas", "Una novedad o solicitud sin fecha fin todavía no descuenta días."],
+    ["Sin exclusión", "Días gestión y días pasados recalculados sumando de vuelta los días excluidos (novedades + Sol. CDS)."],
+    [
+      "Excluible por tiempos",
+      "Sí = la orden NO cumpliría sin las exclusiones, pero SÍ cumple con ellas (cumplimiento del sistema)."
+    ],
+    [
+      "Días sin cruces (referencia)",
+      "Parte de las exclusiones que cae dentro del periodo de gestión, sin repetir días que se cruzan. Si es menor que el total excluido, revise las filas marcadas 'Revisar' en el detalle."
+    ],
+    ["Otros descuentos", "Devoluciones, recorridos ENEL y actividades baremo siguen descontados en ambos casos (no son parte de este informe)."]
   ];
 
   const wb = XLSX.utils.book_new();
@@ -347,21 +422,24 @@ export async function informeExclusionHandler(req: Request, res: Response) {
         "Fecha asignación",
         "Fecha gestión",
         "Fecha tentativa gestión",
-        "Días gestión (sistema)",
-        "Días pasados (sistema)",
-        "Cumplimiento (sistema)",
         "N° novedades",
-        "Días excluidos por novedades",
-        "Días gestión netos",
-        "Días pasados con exclusión",
-        "Cumplimiento con exclusión",
+        "N° Sol. CDS Nuevos",
+        "Días excluidos novedades",
+        "Días excluidos Sol. CDS",
+        "Total días excluidos",
+        "Días excluidos sin cruces (referencia)",
+        "Días gestión sin exclusión",
+        "Días gestión (sistema)",
+        "Días pasados sin exclusión",
+        "Días pasados (sistema)",
+        "Cumplimiento sin exclusión",
+        "Cumplimiento (sistema)",
         "Excluible por tiempos",
-        "Días devoluciones (ya descontados)",
-        "Días ENEL (ya descontados)",
-        "Días baremo (ya descontados)"
+        "Días ENEL (descontados)",
+        "Días baremo (descontados)"
       ],
       filasResumen,
-      [14, 14, 16, 26, 16, 22, 10, 17, 17, 14, 12, 12, 14, 11, 14, 12, 14, 16, 12, 14, 12, 12]
+      [14, 14, 16, 26, 16, 22, 10, 17, 17, 14, 11, 12, 12, 12, 12, 14, 13, 12, 13, 12, 14, 14, 12, 12, 12]
     ),
     "Resumen por OT"
   );
@@ -372,20 +450,21 @@ export async function informeExclusionHandler(req: Request, res: Response) {
         "OT",
         "Estado OT",
         "Gestor",
-        "Novedad",
+        "Tipo",
+        "Descripción",
         "Detalle",
         "Fecha inicio",
         "Fecha fin",
-        "Estado novedad",
-        "Días novedad",
-        "Días que excluye",
+        "Estado",
+        "Días que descontó el sistema",
+        "Días sin cruces (referencia)",
         "Observación",
         "Registrada"
       ],
       filasDetalle,
-      [14, 14, 26, 30, 40, 12, 12, 12, 10, 12, 42, 17]
+      [14, 14, 26, 16, 30, 40, 12, 12, 10, 14, 14, 60, 17]
     ),
-    "Detalle novedades"
+    "Detalle exclusiones"
   );
   XLSX.utils.book_append_sheet(
     wb,
@@ -396,8 +475,7 @@ export async function informeExclusionHandler(req: Request, res: Response) {
     ),
     "Historial"
   );
-  const wsCriterios = XLSX.utils.aoa_to_sheet([]);
-  Object.assign(wsCriterios, hoja(["Concepto", "Descripción"], criterios, [30, 120]));
+  const wsCriterios = hoja(["Concepto", "Descripción"], criterios, [30, 120]);
   delete wsCriterios["!autofilter"];
   XLSX.utils.book_append_sheet(wb, wsCriterios, "Criterios");
 
