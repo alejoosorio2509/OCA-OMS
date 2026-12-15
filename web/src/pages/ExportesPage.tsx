@@ -78,7 +78,7 @@ export function ExportesPage() {
         await downloadCsv(token, `/exports/devoluciones.csv${query}`, `reporte_devoluciones_${range}.csv`);
       }
       if (kind === "historial" && canFullExportes) {
-        await downloadCsv(token, `/exports/historial.csv${query}`, `reporte_historial_${range}.csv`);
+        await downloadCsv(token, `/exports/historial.xlsx${query}`, `informe_exclusion_tiempos_${range}.xlsx`);
       }
       if (kind === "levantamiento" && canFullExportes) {
         await downloadCsv(token, `/exports/levantamientos.csv${query}`, `levantamiento_${range}.csv`);
@@ -147,7 +147,7 @@ export function ExportesPage() {
                 {loading === "devoluciones" ? "Generando..." : "Exportar reporte de devoluciones"}
               </button>
               <button className="btn" onClick={() => handle("historial")} disabled={!!loading}>
-                {loading === "historial" ? "Generando..." : "Exportar historial de órdenes"}
+                {loading === "historial" ? "Generando..." : "Informe de exclusión por tiempos (Excel)"}
               </button>
               <button className="btn" onClick={() => handle("levantamiento")} disabled={!!loading}>
                 {loading === "levantamiento" ? "Generando..." : "Exportar levantamiento"}
