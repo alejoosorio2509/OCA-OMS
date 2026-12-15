@@ -207,7 +207,7 @@ usersRouter.post("/:id/reset-password", requireAuth, requirePermission("USERS"),
       .slice(0, 12);
 
   const passwordHash = await bcrypt.hash(nextPassword, 10);
-  await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+  await prisma.user.update({ select: { id: true }, where: { id: userId }, data: { passwordHash } });
 
   res.json({ id: userId, password: nextPassword });
 });

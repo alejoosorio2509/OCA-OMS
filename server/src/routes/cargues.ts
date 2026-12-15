@@ -4,6 +4,7 @@ import multer from "multer";
 import { requireAuth, requirePermission } from "../auth.js";
 import { prisma } from "../prisma.js";
 import { getCalendarRows } from "../calendarCache.js";
+import { mantenerRuta } from "../egressStats.js";
 import * as XLSX from "xlsx";
 import { parse as parseSync } from "csv-parse/sync";
 import { parse as parseStream } from "csv-parse";
@@ -436,7 +437,7 @@ async function claimJob(jobId: string) {
 }
 
 async function updateJobProgress(jobId: string, progress: { rows: number; success: number; errors: number }) {
-  await prisma.cargueJob.update({
+  await prisma.cargueJob.update({ select: { id: true },
     where: { id: jobId },
     data: {
       progressRows: progress.rows,
@@ -447,7 +448,7 @@ async function updateJobProgress(jobId: string, progress: { rows: number; succes
 }
 
 async function finishJob(jobId: string, input: { ok: true; result: unknown } | { ok: false; error: string }) {
-  await prisma.cargueJob.update({
+  await prisma.cargueJob.update({ select: { id: true },
     where: { id: jobId },
     data: input.ok
       ? {
@@ -897,7 +898,7 @@ async function writeActualizacionRows(input: {
 
       const statusAllowsGestionAt = row.status === "GESTIONADA" || row.status === "FACTURADA" || row.status === "CERRADA";
 
-      await prisma.workOrder.upsert({
+      await prisma.workOrder.upsert({ select: { id: true },
         where: { code: row.code },
         update: {
           gestorCc: row.gestorCc || null,
@@ -1562,11 +1563,11 @@ async function processDevolucionesJob(input: {
           select: { id: true, status: true }
         });
         if (devuelta && devuelta.status === "DEVUELTA") {
-          await prisma.workOrder.update({
+          await prisma.workOrder.update({ select: { id: true },
             where: { id: devuelta.id },
             data: { status: "EN_EJECUCION", estadoSecundario: null, lastStatusChangeAt: new Date() }
           });
-          await prisma.workOrderHistory.create({
+          await prisma.workOrderHistory.create({ select: { id: true },
             data: {
               workOrderId: devuelta.id,
               fromStatus: "DEVUELTA",
@@ -1643,7 +1644,7 @@ async function processDevolucionesJob(input: {
           });
 
           if (!lastHistory || lastHistory.toStatus !== "DEVUELTA") {
-            await prisma.workOrderHistory.create({
+            await prisma.workOrderHistory.create({ select: { id: true },
               data: {
                 workOrderId: order.id,
                 fromStatus: existingOrder?.status,
@@ -1770,7 +1771,7 @@ async function processDevolucionesJob(input: {
 
       if (existingDiscount) {
         if (existingDiscount.fechaFin !== fechaFinEfectivaIso || existingDiscount.note !== note) {
-          await prisma.workOrderHistory.update({
+          await prisma.workOrderHistory.update({ select: { id: true },
             where: { id: existingDiscount.id },
             data: { fechaFin: fechaFinEfectivaIso, note }
           });
@@ -1779,12 +1780,12 @@ async function processDevolucionesJob(input: {
         continue;
       }
 
-      await prisma.workOrder.update({
+      await prisma.workOrder.update({ select: { id: true },
         where: { id: order.id },
         data: { diasDescuento: { increment: diff } }
       });
 
-      await prisma.workOrderHistory.create({
+      await prisma.workOrderHistory.create({ select: { id: true },
         data: {
           workOrderId: order.id,
           toStatus: order.status,
@@ -1912,7 +1913,7 @@ async function processCalendarioJob(input: {
         seenByDate.set(normalizedKey, { fila: i + 1, inicio: dayNumber, fin: dayNumberFin });
       }
 
-      await prisma.calendar.upsert({
+      await prisma.calendar.upsert({ select: { id: true },
         where: { date: normalizedDate },
         update: { dayNumber, dayNumberFin },
         create: { date: normalizedDate, dayNumber, dayNumberFin }
@@ -3132,7 +3133,7 @@ async function processLevantamientoJob(input: {
       };
 
       const existed = existing.has(orderCode);
-      await prisma.levantamiento.upsert({
+      await prisma.levantamiento.upsert({ select: { id: true },
         where: { orderCode },
         create: { orderCode, ...payload },
         update: updatePayload
@@ -3290,7 +3291,7 @@ async function processEntregaLevantamientoJob(input: {
       };
 
       const existed = existingLevantamientos.has(orderCode);
-      await prisma.levantamiento.upsert({
+      await prisma.levantamiento.upsert({ select: { id: true },
         where: { orderCode },
         create: createData,
         update: updateData
@@ -4136,7 +4137,7 @@ async function processBacklogJob(input: {
 
         if (responsable === "ENEL") {
           if (order.status !== "ON_HOLD") {
-            await prisma.workOrderHistory.create({
+            await prisma.workOrderHistory.create({ select: { id: true },
               data: {
                 workOrderId: order.id,
                 fromStatus: order.status,
@@ -4145,7 +4146,7 @@ async function processBacklogJob(input: {
                 changedById: input.userId
               }
             });
-            await prisma.workOrder.update({
+            await prisma.workOrder.update({ select: { id: true },
               where: { id: order.id },
               data: { status: "ON_HOLD", lastStatusChangeAt: new Date() }
             });
@@ -4160,7 +4161,7 @@ async function processBacklogJob(input: {
             });
             const restore = prev?.fromStatus;
             if (restore && restore !== "ON_HOLD") {
-              await prisma.workOrderHistory.create({
+              await prisma.workOrderHistory.create({ select: { id: true },
                 data: {
                   workOrderId: order.id,
                   fromStatus: "ON_HOLD",
@@ -4169,7 +4170,7 @@ async function processBacklogJob(input: {
                   changedById: input.userId
                 }
               });
-              await prisma.workOrder.update({
+              await prisma.workOrder.update({ select: { id: true },
                 where: { id: order.id },
                 data: { status: restore, lastStatusChangeAt: new Date() }
               });
@@ -4220,7 +4221,7 @@ async function processBacklogJob(input: {
           ]);
           if (novedadesAbiertas > 0 || solicitudesAbiertas > 0) continue;
 
-          await prisma.workOrderHistory.create({
+          await prisma.workOrderHistory.create({ select: { id: true },
             data: {
               workOrderId: o.id,
               fromStatus: "ON_HOLD",
@@ -4229,7 +4230,7 @@ async function processBacklogJob(input: {
               changedById: input.userId
             }
           });
-          await prisma.workOrder.update({
+          await prisma.workOrder.update({ select: { id: true },
             where: { id: o.id },
             data: { status: restore, lastStatusChangeAt: new Date() }
           });
@@ -4390,7 +4391,7 @@ carguesRouter.post(
   requireAuth,
   requirePermission("CARGUES"),
   (req: Request, res: Response, next: NextFunction) => {
-    upload.single("file")(req, res, (err: unknown) => {
+    upload.single("file")(req, res, mantenerRuta((err: unknown) => {
       if (!err) {
         next();
         return;
@@ -4407,7 +4408,7 @@ carguesRouter.post(
       const msg = err instanceof Error ? err.message : "UNKNOWN";
       writeLog(`ERROR: UploadError - ${msg}`);
       res.status(500).json({ error: "UPLOAD_ERROR", details: msg });
-    });
+    }));
   },
   async (req: Request, res: Response) => {
   let filePath: string | null = null;
@@ -4552,11 +4553,11 @@ carguesRouter.post(
               select: { id: true, status: true }
             });
             if (devuelta && devuelta.status === "DEVUELTA") {
-              await prisma.workOrder.update({
+              await prisma.workOrder.update({ select: { id: true },
                 where: { id: devuelta.id },
                 data: { status: "EN_EJECUCION", estadoSecundario: null, lastStatusChangeAt: new Date() }
               });
-              await prisma.workOrderHistory.create({
+              await prisma.workOrderHistory.create({ select: { id: true },
                 data: {
                   workOrderId: devuelta.id,
                   fromStatus: "DEVUELTA",
@@ -4636,7 +4637,7 @@ carguesRouter.post(
               });
 
               if (!lastHistory || lastHistory.toStatus !== "DEVUELTA") {
-                await prisma.workOrderHistory.create({
+                await prisma.workOrderHistory.create({ select: { id: true },
                   data: {
                     workOrderId: order.id,
                     fromStatus: existingOrder?.status,
@@ -4728,7 +4729,7 @@ carguesRouter.post(
                   if (existingDiscount) {
                     const nextNote = `Descuento por devolución: ${diff} días${isAfter1700 ? " (+1 por respuesta > 17:00)" : ""} (Fecha Devolución: ${dDev.toLocaleString()} - Fecha Respuesta: ${dRes.toLocaleString()})`;
                     if (existingDiscount.fechaFin !== fechaFinEfectivaIso || existingDiscount.note !== nextNote) {
-                      await prisma.workOrderHistory.update({
+                      await prisma.workOrderHistory.update({ select: { id: true },
                         where: { id: existingDiscount.id },
                         data: { fechaFin: fechaFinEfectivaIso, note: nextNote }
                       });
@@ -4739,14 +4740,14 @@ carguesRouter.post(
                   }
 
                   if (diff > 0) {
-                    await prisma.workOrder.update({
+                    await prisma.workOrder.update({ select: { id: true },
                       where: { id: order.id },
                       data: {
                         diasDescuento: { increment: diff }
                       }
                     });
 
-                    await prisma.workOrderHistory.create({
+                    await prisma.workOrderHistory.create({ select: { id: true },
                       data: {
                         workOrderId: order.id,
                         toStatus: order.status,
@@ -4866,7 +4867,7 @@ carguesRouter.post(
             continue;
           }
 
-          await prisma.calendar.upsert({
+          await prisma.calendar.upsert({ select: { id: true },
             where: { date: normalizedDate },
             update: { dayNumber, dayNumberFin },
             create: { date: normalizedDate, dayNumber, dayNumberFin }
@@ -5994,14 +5995,14 @@ const uploadLote = multer({ storage, limits: { fileSize: 25 * 1024 * 1024 } });
 
 function multerLote(field: string) {
   return (req: Request, res: Response, next: NextFunction) => {
-    uploadLote.single(field)(req, res, (err: unknown) => {
+    uploadLote.single(field)(req, res, mantenerRuta((err: unknown) => {
       if (!err) {
         next();
         return;
       }
       const details = err instanceof Error ? err.message : "UNKNOWN";
       res.status(err instanceof multer.MulterError ? 413 : 500).json({ error: "UPLOAD_ERROR", details });
-    });
+    }));
   };
 }
 
@@ -6051,7 +6052,8 @@ carguesRouter.post("/lotes/iniciar", requireAuth, requirePermission("CARGUES"), 
       status: CargueJobStatus.RUNNING,
       startedAt: new Date(),
       result: estado as unknown as Prisma.InputJsonValue
-    }
+    },
+    select: { id: true }
   });
   writeLog(`INFO: Cargue por lotes iniciado ${job.id} (${type}, ${totalLotes} lotes, ${totalFilas} filas)`);
   res.status(201).json({ jobId: job.id });
@@ -6131,7 +6133,7 @@ carguesRouter.post(
     }
     estado.lotes[String(indice)] = { filas, errores };
     const hechos = Object.keys(estado.lotes).length;
-    await prisma.cargueJob.update({
+    await prisma.cargueJob.update({ select: { id: true },
       where: { id: job.id },
       data: {
         result: estado as unknown as Prisma.InputJsonValue,

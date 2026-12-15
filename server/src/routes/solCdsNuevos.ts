@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../prisma.js";
 import { getCalendarRows } from "../calendarCache.js";
+import { getDataVersion } from "../dataVersion.js";
 import { requireAuth, requirePermission } from "../auth.js";
 
 export const solCdsNuevosRouter = Router();
@@ -67,20 +68,34 @@ function stringEqInsensitive(value: string) {
   return { equals: value, mode: "insensitive" as const };
 }
 
-solCdsNuevosRouter.get("/options", requireAuth, requirePermission("SOL_CDS_NUEVOS"), async (_req, res) => {
-  const [subRows, marcaRows, modeloRows, utRows] = await Promise.all([
-    prisma.circuitoSubestacion.findMany({
-      select: { codCircuito: true, nomCircuito: true, nomSubestacion: true }
-    }),
-    prisma.modeloCategoriaMb.findMany({
-      select: { denominacionFabricante: true }
-    }),
-    prisma.modeloCategoriaMb.findMany({
-      select: { descripcionTipo: true }
-    }),
-    prisma.unidadTerritorial.findMany({
-      select: { terDesc: true, orgDesc: true }
-    })
+// Listas desplegables del formulario (subestación, circuito, marca, modelo, territorio, organización).
+// Ahorro de egress:
+//   - Se le piden a la base solo los valores distintos (groupBy = GROUP BY en la base), no las
+//     ~13.000 filas completas de los catálogos.
+//   - El resultado se guarda en memoria y se reutiliza hasta que cambie algún dato (o 1 hora).
+type SolCdsOptions = {
+  tipoOrden: string[];
+  subestaciones: string[];
+  codCircuitStm: string[];
+  circuitoStm: string[];
+  marcas: string[];
+  modelos: string[];
+  terDesc: string[];
+  orgDesc: string[];
+};
+const OPTIONS_TTL_MS = 60 * 60_000;
+let optionsCache: { data: SolCdsOptions; version: number; at: number } | null = null;
+let optionsInflight: Promise<SolCdsOptions> | null = null;
+
+async function loadSolCdsOptions(): Promise<SolCdsOptions> {
+  const [subestRows, nomCircRows, codCircRows, marcaRows, modeloRows, orgRows, terRows] = await Promise.all([
+    prisma.circuitoSubestacion.groupBy({ by: ["nomSubestacion"] }),
+    prisma.circuitoSubestacion.groupBy({ by: ["nomCircuito"] }),
+    prisma.circuitoSubestacion.groupBy({ by: ["codCircuito"] }),
+    prisma.modeloCategoriaMb.groupBy({ by: ["denominacionFabricante"] }),
+    prisma.modeloCategoriaMb.groupBy({ by: ["descripcionTipo"] }),
+    prisma.unidadTerritorial.groupBy({ by: ["orgDesc"] }),
+    prisma.unidadTerritorial.groupBy({ by: ["terDesc"] })
   ]);
 
   const uniq = (values: Array<string | null | undefined>) =>
@@ -92,25 +107,40 @@ solCdsNuevosRouter.get("/options", requireAuth, requirePermission("SOL_CDS_NUEVO
       )
     ).sort((a, b) => a.localeCompare(b));
 
-  const subestaciones = uniq(subRows.map((r) => r.nomSubestacion));
-  const codCircuitStm = uniq(subRows.map((r) => r.nomCircuito));
-  const circuitoStm = uniq(subRows.map((r) => r.codCircuito));
-  const marcas = uniq(marcaRows.map((r) => r.denominacionFabricante));
-  const modelos = uniq(modeloRows.map((r) => r.descripcionTipo));
-
-  const terDesc = uniq(utRows.map((r) => r.orgDesc));
-  const orgDesc = uniq(utRows.map((r) => r.terDesc));
-
-  res.json({
+  // Mismo resultado que antes (incluido el cruce terDesc <- orgDesc y orgDesc <- terDesc que ya tenía el formulario).
+  return {
     tipoOrden: ["Inconsistencia", "Incrementos Ex Post", "Incremento por PDL/PST", "VCR", "Levantamiento"],
-    subestaciones,
-    codCircuitStm,
-    circuitoStm,
-    marcas,
-    modelos,
-    terDesc,
-    orgDesc
-  });
+    subestaciones: uniq(subestRows.map((r) => r.nomSubestacion)),
+    codCircuitStm: uniq(nomCircRows.map((r) => r.nomCircuito)),
+    circuitoStm: uniq(codCircRows.map((r) => r.codCircuito)),
+    marcas: uniq(marcaRows.map((r) => r.denominacionFabricante)),
+    modelos: uniq(modeloRows.map((r) => r.descripcionTipo)),
+    terDesc: uniq(orgRows.map((r) => r.orgDesc)),
+    orgDesc: uniq(terRows.map((r) => r.terDesc))
+  };
+}
+
+async function getSolCdsOptions(): Promise<SolCdsOptions> {
+  const version = getDataVersion();
+  if (optionsCache && optionsCache.version === version && Date.now() - optionsCache.at < OPTIONS_TTL_MS) {
+    return optionsCache.data;
+  }
+  if (optionsInflight) return optionsInflight;
+  const p = loadSolCdsOptions()
+    .then((data) => {
+      // Solo se guarda si nadie cambió datos mientras se consultaba.
+      if (getDataVersion() === version) optionsCache = { data, version, at: Date.now() };
+      return data;
+    })
+    .finally(() => {
+      optionsInflight = null;
+    });
+  optionsInflight = p;
+  return p;
+}
+
+solCdsNuevosRouter.get("/options", requireAuth, requirePermission("SOL_CDS_NUEVOS"), async (_req, res) => {
+  res.json(await getSolCdsOptions());
 });
 
 solCdsNuevosRouter.post("/", requireAuth, requirePermission("SOL_CDS_NUEVOS"), async (req, res) => {
@@ -238,11 +268,11 @@ solCdsNuevosRouter.post("/", requireAuth, requirePermission("SOL_CDS_NUEVOS"), a
     });
     const estadosFinales: string[] = ["CERRADA", "GESTIONADA", "FACTURADA"];
     if (ordenAPausar && ordenAPausar.status !== "ON_HOLD" && !estadosFinales.includes(ordenAPausar.status)) {
-      await prisma.workOrder.update({
+      await prisma.workOrder.update({ select: { id: true },
         where: { id: ordenAPausar.id },
         data: { status: "ON_HOLD", lastStatusChangeAt: new Date() }
       });
-      await prisma.workOrderHistory.create({
+      await prisma.workOrderHistory.create({ select: { id: true },
         data: {
           workOrderId: ordenAPausar.id,
           fromStatus: ordenAPausar.status,
@@ -328,7 +358,7 @@ solCdsNuevosRouter.patch("/:id/fecha-fin-novedad", requireAuth, requirePermissio
 
     const order = await prisma.workOrder.findUnique({ where: { code: solicitud.ot } });
     if (order && delta !== 0) {
-      await prisma.workOrder.update({
+      await prisma.workOrder.update({ select: { id: true },
         where: { id: order.id },
         data: { diasDescuento: { increment: delta } }
       });
@@ -345,7 +375,7 @@ solCdsNuevosRouter.patch("/:id/fecha-fin-novedad", requireAuth, requirePermissio
         where: { id: req.auth!.sub },
         select: { name: true, email: true }
       });
-      await prisma.workOrderHistory.create({
+      await prisma.workOrderHistory.create({ select: { id: true },
         data: {
           workOrderId: order.id,
           toStatus: order.status,
@@ -382,11 +412,11 @@ solCdsNuevosRouter.patch("/:id/fecha-fin-novedad", requireAuth, requirePermissio
             select: { fromStatus: true }
           });
           if (pausa?.fromStatus && pausa.fromStatus !== "ON_HOLD") {
-            await prisma.workOrder.update({
+            await prisma.workOrder.update({ select: { id: true },
               where: { id: order.id },
               data: { status: pausa.fromStatus, lastStatusChangeAt: new Date() }
             });
-            await prisma.workOrderHistory.create({
+            await prisma.workOrderHistory.create({ select: { id: true },
               data: {
                 workOrderId: order.id,
                 fromStatus: "ON_HOLD",

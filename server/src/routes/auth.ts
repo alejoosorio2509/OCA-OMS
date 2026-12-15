@@ -130,7 +130,7 @@ authRouter.post("/change-password", requireAuth, async (req, res) => {
   }
 
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
-  await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
+  await prisma.user.update({ select: { id: true }, where: { id: user.id }, data: { passwordHash } });
   res.json({ ok: true });
 });
 
@@ -159,6 +159,6 @@ authRouter.post("/reset-password", async (req, res) => {
   }
 
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
-  await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
+  await prisma.user.update({ select: { id: true }, where: { id: user.id }, data: { passwordHash } });
   res.json({ ok: true });
 });

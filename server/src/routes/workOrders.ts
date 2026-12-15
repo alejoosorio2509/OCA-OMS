@@ -7,6 +7,7 @@ import type { Prisma, WorkOrderStatus } from "@prisma/client";
 import { canTransition } from "../workOrderStateMachine.js";
 import { getCalendarRows } from "../calendarCache.js";
 import { getDataVersion } from "../dataVersion.js";
+import { conRuta } from "../egressStats.js";
 import { createClient } from "@supabase/supabase-js";
 import multer from "multer";
 import path from "path";
@@ -1502,7 +1503,7 @@ workOrdersRouter.get("/export.csv", requireAuth, requireAnyPermission("ORDERS", 
   res.send(csv);
 });
 
-workOrdersRouter.post("/:id/novedades", requireAuth, requirePermission("ORDERS"), upload.single("soporte"), async (req, res) => {
+workOrdersRouter.post("/:id/novedades", requireAuth, requirePermission("ORDERS"), conRuta(upload.single("soporte")), async (req, res) => {
   try {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
     const userId = req.auth!.sub;
@@ -1571,7 +1572,7 @@ workOrdersRouter.post("/:id/novedades", requireAuth, requirePermission("ORDERS")
 
     // Si no hay fecha fin, cambiar estado a ON_HOLD
     if (!fechaFin) {
-      await prisma.workOrder.update({
+      await prisma.workOrder.update({ select: { id: true },
         where: { id },
         data: {
           status: "ON_HOLD",
@@ -1582,7 +1583,7 @@ workOrdersRouter.post("/:id/novedades", requireAuth, requirePermission("ORDERS")
 
     // Actualizar orden con el descuento (solo si hay fecha fin)
     if (fechaFin && diff > 0) {
-      await prisma.workOrder.update({
+      await prisma.workOrder.update({ select: { id: true },
         where: { id },
         data: {
           diasDescuento: { increment: diff }
@@ -1591,7 +1592,7 @@ workOrdersRouter.post("/:id/novedades", requireAuth, requirePermission("ORDERS")
     }
 
     // Guardar en el historial la novedad propiamente dicha
-    await prisma.workOrderHistory.create({
+    await prisma.workOrderHistory.create({ select: { id: true },
       data: {
         workOrderId: id,
         toStatus: fechaFin ? order.status : "ON_HOLD",
@@ -1610,7 +1611,7 @@ workOrdersRouter.post("/:id/novedades", requireAuth, requirePermission("ORDERS")
   }
 });
 
-workOrdersRouter.post("/:id/postproceso", requireAuth, requirePermission("ORDERS"), uploadPost.single("soporte"), async (req, res) => {
+workOrdersRouter.post("/:id/postproceso", requireAuth, requirePermission("ORDERS"), conRuta(uploadPost.single("soporte")), async (req, res) => {
   try {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
     const userId = req.auth!.sub;
@@ -1743,7 +1744,7 @@ workOrdersRouter.patch("/:id/novedades/:novedadId", requireAuth, requirePermissi
     });
 
     if (existingHistory) {
-      await prisma.workOrderHistory.update({
+      await prisma.workOrderHistory.update({ select: { id: true },
         where: { id: existingHistory.id },
         data: {
           fechaFin,
@@ -1751,7 +1752,7 @@ workOrdersRouter.patch("/:id/novedades/:novedadId", requireAuth, requirePermissi
         }
       });
     } else {
-      await prisma.workOrderHistory.create({
+      await prisma.workOrderHistory.create({ select: { id: true },
         data: {
           workOrderId: id,
           toStatus: "ON_HOLD",
@@ -1766,7 +1767,7 @@ workOrdersRouter.patch("/:id/novedades/:novedadId", requireAuth, requirePermissi
 
     // Actualizar descuento en la orden
     if (diff > 0) {
-      await prisma.workOrder.update({
+      await prisma.workOrder.update({ select: { id: true },
         where: { id },
         data: {
           diasDescuento: { increment: diff }
@@ -1800,7 +1801,7 @@ workOrdersRouter.patch("/:id/novedades/:novedadId", requireAuth, requirePermissi
 
       const nextStatus = lastHistory?.toStatus || "ASSIGNED";
 
-      await prisma.workOrder.update({
+      await prisma.workOrder.update({ select: { id: true },
         where: { id },
         data: {
           status: nextStatus,
