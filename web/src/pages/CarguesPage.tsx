@@ -1,7 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useAuth } from "../auth";
 import "./CarguesPage.css";
 import { API_URL } from "../apiUrl";
+import type { LotesPreparados, TipoLotes } from "../cargueLotes";
+
+// Cargues que se envían por lotes (la lectura del archivo se carga solo cuando se usa).
+const TIPOS_LOTES = new Set<string>(["ACTUALIZACION", "DEVOLUCIONES", "ACTIVIDADES_BAREMO", "RECORRIDO_INCREMENTOS"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -21,6 +25,22 @@ type UploadType =
   | "COMPONENTES_AT"
   | "BACKLOG";
 
+// Espera entre reintentos de un lote (Render gratis puede tardar ~1 minuto en despertar).
+const ESPERAS_REINTENTO_MS = [3000, 10000, 20000, 40000];
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type Progreso = { fase: "leyendo" | "enviando" | "cerrando"; actual: number; total: number; filas?: number; reintento?: number };
+type Pendiente = { jobId: string; prep: LotesPreparados; siguiente: number; fileLabel: string };
+
+async function leerRespuesta(res: Response) {
+  const raw = await res.text();
+  try {
+    return (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
+  } catch {
+    return { message: raw } as Record<string, unknown>;
+  }
+}
+
 export function CarguesPage() {
   const { token, user } = useAuth();
   const canCargues = user?.role === "ADMIN" || !!user?.canCargues;
@@ -29,6 +49,9 @@ export function CarguesPage() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
   const [errorDetails, setErrorDetails] = useState<string[]>([]);
+  const [progreso, setProgreso] = useState<Progreso | null>(null);
+  const [pendiente, setPendiente] = useState<Pendiente | null>(null);
+  const cancelarRef = useRef(false);
 
   if (!canCargues) return <div className="card">No autorizado.</div>;
 
@@ -37,13 +60,118 @@ export function CarguesPage() {
       setFile(e.target.files[0]);
       setMessage(null);
       setErrorDetails([]);
+      setPendiente(null);
+      setProgreso(null);
     }
   };
+
+  // ---------- Cargue por lotes (Actualización, Devoluciones, Actividades Baremo, Recorrido Incrementos) ----------
+  // El navegador parte el archivo y lo envía por partes; así Render no se cae con archivos grandes.
+  const enviarLotes = async (p: Pendiente) => {
+    const auth = { Authorization: `Bearer ${token}` };
+    for (let i = p.siguiente; i < p.prep.totalLotes; i++) {
+      if (cancelarRef.current) throw new Error("Cargue detenido. Puede continuar desde el lote " + (i + 1) + ".");
+      let intento = 0;
+      for (;;) {
+        setProgreso({ fase: "enviando", actual: i + 1, total: p.prep.totalLotes, filas: p.prep.filasLote(i), reintento: intento });
+        let res: Response | null = null;
+        let detalle = "";
+        try {
+          const form = new FormData();
+          form.append("indice", String(i));
+          form.append("file", p.prep.archivoLote(i));
+          res = await fetch(`${API_URL}/cargues/lotes/${p.jobId}/lote`, { method: "POST", headers: auth, body: form });
+          if (res.ok) break;
+          const obj = await leerRespuesta(res);
+          detalle = String(obj.details ?? obj.error ?? obj.message ?? `HTTP ${res.status}`);
+          // Errores que no se arreglan reintentando (datos inválidos, cargue cerrado, sin permiso).
+          if (res.status >= 400 && res.status < 500 && ![408, 425, 429].includes(res.status)) {
+            throw Object.assign(new Error(`Lote ${i + 1}: ${detalle}`), { definitivo: true });
+          }
+        } catch (err) {
+          if (err && typeof err === "object" && "definitivo" in err) throw err;
+          detalle = detalle || "sin conexión con el servidor";
+        }
+        if (intento >= ESPERAS_REINTENTO_MS.length) {
+          setPendiente({ ...p, siguiente: i });
+          throw new Error(`No se pudo enviar el lote ${i + 1} de ${p.prep.totalLotes} (${detalle}). Pulse "Continuar" para seguir desde ese lote.`);
+        }
+        await esperar(ESPERAS_REINTENTO_MS[intento]);
+        intento++;
+      }
+      setPendiente({ ...p, siguiente: i + 1 });
+    }
+
+    setProgreso({ fase: "cerrando", actual: p.prep.totalLotes, total: p.prep.totalLotes });
+    const res = await fetch(`${API_URL}/cargues/lotes/${p.jobId}/cerrar`, { method: "POST", headers: auth, body: new FormData() });
+    const obj = await leerRespuesta(res);
+    if (!res.ok) {
+      setPendiente({ ...p, siguiente: p.prep.totalLotes });
+      throw new Error(String(obj.details ?? obj.error ?? "No se pudo cerrar el cargue."));
+    }
+    setPendiente(null);
+    const errorsCount = typeof obj.errors === "number" ? obj.errors : 0;
+    const message = typeof obj.message === "string" ? obj.message : "Carga finalizada.";
+    setMessage({ text: p.fileLabel + message, type: errorsCount > 0 ? "error" : "success" });
+    const details = Array.isArray(obj.errorDetails) ? obj.errorDetails : [];
+    if (details.length > 0 && details.every((v) => typeof v === "string")) setErrorDetails(details as string[]);
+    if (errorsCount === 0) {
+      setFile(null);
+      const fileInput = document.getElementById("fileInput") as HTMLInputElement;
+      if (fileInput) fileInput.value = "";
+    }
+  };
+
+  const correrLotes = async (accion: () => Promise<void>) => {
+    cancelarRef.current = false;
+    setLoading(true);
+    setMessage(null);
+    setErrorDetails([]);
+    try {
+      await accion();
+    } catch (err) {
+      setMessage({ text: err instanceof Error ? err.message : "Error de conexión", type: "error" });
+    } finally {
+      setLoading(false);
+      setProgreso(null);
+    }
+  };
+
+  const iniciarLotes = (archivo: File, tipo: TipoLotes) =>
+    correrLotes(async () => {
+      setPendiente(null);
+      setProgreso({ fase: "leyendo", actual: 0, total: 0 });
+      await esperar(30); // deja que la pantalla muestre "Leyendo archivo..."
+      const { prepararLotes } = await import("../cargueLotes");
+      const prep = await prepararLotes(archivo, tipo);
+      if (prep.totalFilas === 0) throw new Error("El archivo no tiene filas para cargar.");
+      if (!prep.columnaOrdenEncontrada) {
+        throw new Error("No se encontró la columna de la orden (Orden de trabajo / Orden / Código) en el encabezado del archivo.");
+      }
+      const res = await fetch(`${API_URL}/cargues/lotes/iniciar`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          type: tipo,
+          fileName: archivo.name,
+          fileSize: archivo.size,
+          totalLotes: prep.totalLotes,
+          totalFilas: prep.totalFilas
+        })
+      });
+      const obj = await leerRespuesta(res);
+      if (!res.ok || typeof obj.jobId !== "string") throw new Error(String(obj.details ?? obj.error ?? "No se pudo iniciar el cargue."));
+      await enviarLotes({ jobId: obj.jobId, prep, siguiente: 0, fileLabel: `Archivo "${archivo.name}": ` });
+    });
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!file) {
       setMessage({ text: "Por favor selecciona un archivo", type: "error" });
+      return;
+    }
+    if (TIPOS_LOTES.has(uploadType)) {
+      await iniciarLotes(file, uploadType as TipoLotes);
       return;
     }
 
@@ -191,6 +319,28 @@ export function CarguesPage() {
           />
         </div>
 
+        {progreso && (
+          <div className="message success">
+            {progreso.fase === "leyendo"
+              ? "Leyendo y preparando el archivo en su equipo..."
+              : progreso.fase === "cerrando"
+                ? "Finalizando el cargue..."
+                : `Enviando lote ${progreso.actual} de ${progreso.total} (${progreso.filas ?? 0} filas)` +
+                  (progreso.reintento ? ` — reintento ${progreso.reintento}, el servidor puede estar despertando...` : "")}
+            {progreso.total > 0 ? (
+              <div style={{ marginTop: 8, height: 8, background: "#e5e7eb", borderRadius: 4, overflow: "hidden" }}>
+                <div
+                  style={{
+                    width: `${Math.round(((progreso.fase === "cerrando" ? progreso.total : progreso.actual - 1) / progreso.total) * 100)}%`,
+                    height: "100%",
+                    background: "#0b3a5c"
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+        )}
+
         {message && (
           <div className={`message ${message.type}`}>
             {message.text}
@@ -212,6 +362,30 @@ export function CarguesPage() {
           <button type="submit" className="btn" disabled={loading || !file}>
             {loading ? "Cargando..." : "Subir Archivo"}
           </button>
+          {loading && progreso?.fase === "enviando" ? (
+            <button
+              type="button"
+              className="btn"
+              style={{ background: "#fff", color: "#0b3a5c", border: "1px solid #0b3a5c", marginLeft: 8 }}
+              onClick={() => {
+                cancelarRef.current = true;
+              }}
+            >
+              Detener después de este lote
+            </button>
+          ) : null}
+          {!loading && pendiente ? (
+            <button
+              type="button"
+              className="btn"
+              style={{ marginLeft: 8 }}
+              onClick={() => void correrLotes(() => enviarLotes(pendiente))}
+            >
+              {pendiente.siguiente >= pendiente.prep.totalLotes
+                ? "Continuar: finalizar cargue"
+                : `Continuar desde el lote ${pendiente.siguiente + 1} de ${pendiente.prep.totalLotes}`}
+            </button>
+          ) : null}
         </div>
       </form>
 
@@ -221,8 +395,11 @@ export function CarguesPage() {
           <li>Asegúrate de que el archivo tenga el formato correcto.</li>
           <li>Se recomienda cargar el archivo de actualización de bloques de 4k.</li>
           <li>Los archivos permitidos son .csv, .xlsx y .xls.</li>
-          <li>Actualización/Devoluciones/Calendario/Recorrido Incrementos: máximo 50MB.</li>
-          <li>Actividades Baremo: máximo 100MB.</li>
+          <li>
+            Actualización, Devoluciones, Actividades Baremo y Recorrido Incrementos se envían por lotes: el archivo se
+            prepara en su equipo y se manda por partes, sin límite práctico de tamaño. No cierre la página hasta que termine.
+          </li>
+          <li>Calendario y los demás cargues: máximo 50MB.</li>
         </ul>
         {uploadType === "CIRCUITOS_SUBESTACIONES" ? (
           <>
