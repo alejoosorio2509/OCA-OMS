@@ -4270,6 +4270,9 @@ async function runJob(jobId: string) {
 
   try {
     const bytes = Buffer.from(job.fileBytes);
+    // Protección: nunca procesar un cargue sin archivo (p. ej. un cargue por lotes).
+    // Con "eliminar órdenes faltantes" un archivo vacío borraría todas las órdenes.
+    if (bytes.length === 0) throw new Error("El cargue no tiene archivo para procesar.");
     const ext = path.extname((job.fileName ?? "").trim().toLowerCase());
 
     if (job.type === "ACTUALIZACION") {
@@ -4364,7 +4367,8 @@ carguesRouter.get("/jobs/:id", requireAuth, requirePermission("CARGUES"), async 
       runJob(id).catch(() => {
       });
     });
-  } else if (job.status === CargueJobStatus.RUNNING) {
+  } else if (job.status === CargueJobStatus.RUNNING && !esCargueLotes(job)) {
+    // Los cargues por lotes no se reanudan aquí: los maneja el navegador lote a lote.
     const updatedAt = new Date(job.updatedAt).getTime();
     if (!Number.isNaN(updatedAt) && Date.now() - updatedAt > 5 * 60 * 1000) {
       await prisma.cargueJob.updateMany({
@@ -5950,5 +5954,262 @@ carguesRouter.post(
       }
     }
   }
+  }
+);
+
+// =====================================================================================
+// CARGUE POR LOTES (archivos grandes sin que se caiga Render ni se llene la base)
+// -------------------------------------------------------------------------------------
+// El navegador lee el archivo completo y lo envía en partes pequeñas ("lotes"), cada una
+// con el mismo encabezado del archivo original. El servidor procesa cada lote con EXACTAMENTE
+// los mismos procesos de siempre (processActualizacion, processDevolucionesJob, ...).
+// Reglas para que el resultado sea igual al de subir el archivo completo:
+//   - El navegador pone todas las filas de una misma orden en el mismo lote.
+//   - Los lotes se procesan en orden, uno a la vez.
+//   - En Actualización, la limpieza de órdenes que no vienen en el archivo se hace UNA vez,
+//     al cerrar, con la lista completa de órdenes y solo si todos los lotes terminaron bien.
+//   - Reenviar un lote ya procesado (reintento) no lo vuelve a procesar.
+// El archivo nunca se guarda completo en la base de datos (ahorra espacio y egress).
+// =====================================================================================
+
+function esCargueLotes(job: { result?: unknown }) {
+  const r = job.result as { modo?: unknown } | null | undefined;
+  return !!r && typeof r === "object" && r.modo === "lotes";
+}
+
+const LOTE_TYPES = new Set(["ACTUALIZACION", "DEVOLUCIONES", "ACTIVIDADES_BAREMO", "RECORRIDO_INCREMENTOS"]);
+const LOTE_MAX_ERRORES = 1000;
+const LOTE_SUM_KEYS = ["count", "skipped", "updated", "created", "unchanged", "deleted", "ignored", "errors"] as const;
+
+type LoteEstado = {
+  modo: "lotes";
+  totalLotes: number;
+  totalFilas: number;
+  lotes: Record<string, { filas: number; errores: number }>;
+  totales: Record<string, number>;
+  errorDetails: string[];
+};
+
+const uploadLote = multer({ storage, limits: { fileSize: 25 * 1024 * 1024 } });
+
+function multerLote(field: string) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    uploadLote.single(field)(req, res, (err: unknown) => {
+      if (!err) {
+        next();
+        return;
+      }
+      const details = err instanceof Error ? err.message : "UNKNOWN";
+      res.status(err instanceof multer.MulterError ? 413 : 500).json({ error: "UPLOAD_ERROR", details });
+    });
+  };
+}
+
+function leerYBorrar(filePath: string | undefined) {
+  if (!filePath) return null;
+  try {
+    return fs.readFileSync(filePath);
+  } finally {
+    try {
+      fs.unlinkSync(filePath);
+    } catch (err) {
+      void err;
+    }
+  }
+}
+
+async function cargarLoteJob(jobId: string, userId: string) {
+  const job = await prisma.cargueJob.findUnique({
+    where: { id: jobId },
+    select: { id: true, type: true, status: true, createdById: true, cleanupMissing: true, fileName: true, result: true }
+  });
+  if (!job || job.createdById !== userId) return null;
+  const estado = job.result as unknown as LoteEstado | null;
+  if (!estado || estado.modo !== "lotes") return null;
+  return { job, estado };
+}
+
+carguesRouter.post("/lotes/iniciar", requireAuth, requirePermission("CARGUES"), async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const type = String(body.type ?? "");
+  const totalLotes = Number(body.totalLotes);
+  const totalFilas = Number(body.totalFilas);
+  if (!LOTE_TYPES.has(type) || !Number.isInteger(totalLotes) || totalLotes < 1 || !Number.isFinite(totalFilas)) {
+    res.status(400).json({ error: "INVALID_BODY", details: "Tipo de cargue o cantidad de lotes inválida." });
+    return;
+  }
+  const estado: LoteEstado = { modo: "lotes", totalLotes, totalFilas, lotes: {}, totales: {}, errorDetails: [] };
+  const job = await prisma.cargueJob.create({
+    data: {
+      createdById: req.auth!.sub,
+      type,
+      fileName: String(body.fileName ?? "archivo").slice(0, 250),
+      fileMime: null,
+      fileSize: Number.isFinite(Number(body.fileSize)) ? Number(body.fileSize) : null,
+      fileBytes: new Uint8Array(),
+      cleanupMissing: type === "ACTUALIZACION" && isTruthy(body.cleanupMissing, false),
+      status: CargueJobStatus.RUNNING,
+      startedAt: new Date(),
+      result: estado as unknown as Prisma.InputJsonValue
+    }
+  });
+  writeLog(`INFO: Cargue por lotes iniciado ${job.id} (${type}, ${totalLotes} lotes, ${totalFilas} filas)`);
+  res.status(201).json({ jobId: job.id });
+});
+
+carguesRouter.post(
+  "/lotes/:jobId/lote",
+  requireAuth,
+  requirePermission("CARGUES"),
+  multerLote("file"),
+  async (req: Request, res: Response) => {
+    const bytes = leerYBorrar(req.file?.path);
+    const indice = Number((req.body as Record<string, unknown>)?.indice);
+    const loaded = await cargarLoteJob(String(req.params.jobId), req.auth!.sub);
+    if (!loaded) {
+      res.status(404).json({ error: "NOT_FOUND", details: "No se encontró el cargue por lotes." });
+      return;
+    }
+    const { job, estado } = loaded;
+    if (job.status !== CargueJobStatus.RUNNING) {
+      res.status(409).json({ error: "JOB_CLOSED", details: "Este cargue ya fue cerrado." });
+      return;
+    }
+    if (!bytes || !Number.isInteger(indice) || indice < 0 || indice >= estado.totalLotes) {
+      res.status(400).json({ error: "INVALID_BODY", details: "Lote inválido." });
+      return;
+    }
+    // Reintento de un lote que ya se procesó: no se repite.
+    const previo = estado.lotes[String(indice)];
+    if (previo) {
+      res.json({ ok: true, repetido: true, ...previo });
+      return;
+    }
+
+    const fileName = req.file?.originalname || job.fileName;
+    const ext = path.extname(fileName.trim().toLowerCase());
+    const userId = job.createdById;
+    let result: Record<string, unknown>;
+    try {
+      if (job.type === "ACTUALIZACION") {
+        // La limpieza de órdenes faltantes NUNCA se hace por lote: se hace al cerrar.
+        result =
+          ext === ".csv"
+            ? await processActualizacionCsvFile({ fileBytes: bytes, userId, cleanupMissing: false })
+            : await processActualizacion({
+                data: await loadRowsFromBytes({ fileName, type: job.type, bytes }),
+                userId,
+                cleanupMissing: false
+              });
+      } else {
+        const data = await loadRowsFromBytes({ fileName, type: job.type, bytes });
+        result =
+          job.type === "DEVOLUCIONES"
+            ? await processDevolucionesJob({ data, userId })
+            : job.type === "ACTIVIDADES_BAREMO"
+              ? await processActividadesBaremoJob({ data, userId })
+              : await processRecorridoIncrementosJob({ data, userId });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "UNKNOWN";
+      writeLog(`ERROR: Cargue por lotes ${job.id}, lote ${indice + 1}: ${msg}`);
+      res.status(500).json({ error: "LOTE_ERROR", details: msg });
+      return;
+    }
+
+    // Acumular totales y errores del lote.
+    const filas = typeof result.count === "number" ? result.count : 0;
+    const errores = typeof result.errors === "number" ? result.errors : 0;
+    for (const k of LOTE_SUM_KEYS) {
+      const v = result[k];
+      if (typeof v === "number") estado.totales[k] = (estado.totales[k] ?? 0) + v;
+    }
+    const detalles = Array.isArray(result.errorDetails) ? (result.errorDetails as unknown[]) : [];
+    for (const d of detalles) {
+      if (estado.errorDetails.length >= LOTE_MAX_ERRORES) break;
+      estado.errorDetails.push(`Lote ${indice + 1}: ${String(d)}`);
+    }
+    estado.lotes[String(indice)] = { filas, errores };
+    const hechos = Object.keys(estado.lotes).length;
+    await prisma.cargueJob.update({
+      where: { id: job.id },
+      data: {
+        result: estado as unknown as Prisma.InputJsonValue,
+        progressRows: hechos,
+        progressSuccess: estado.totales.count ?? 0,
+        progressErrors: estado.totales.errors ?? 0
+      }
+    });
+    res.json({ ok: true, filas, errores, hechos, totalLotes: estado.totalLotes });
+  }
+);
+
+carguesRouter.post(
+  "/lotes/:jobId/cerrar",
+  requireAuth,
+  requirePermission("CARGUES"),
+  multerLote("codigos"),
+  async (req: Request, res: Response) => {
+    const codigosBytes = leerYBorrar(req.file?.path);
+    const loaded = await cargarLoteJob(String(req.params.jobId), req.auth!.sub);
+    if (!loaded) {
+      res.status(404).json({ error: "NOT_FOUND", details: "No se encontró el cargue por lotes." });
+      return;
+    }
+    const { job, estado } = loaded;
+    if (job.status !== CargueJobStatus.RUNNING) {
+      res.status(409).json({ error: "JOB_CLOSED", details: "Este cargue ya fue cerrado." });
+      return;
+    }
+    const hechos = Object.keys(estado.lotes).length;
+    if (hechos < estado.totalLotes) {
+      res.status(409).json({
+        error: "LOTES_PENDIENTES",
+        details: `Faltan ${estado.totalLotes - hechos} lotes por procesar. No se cierra el cargue.`
+      });
+      return;
+    }
+
+    const t = estado.totales;
+    let eliminadas: number | null = null;
+    if (job.type === "ACTUALIZACION" && job.cleanupMissing) {
+      // Lista completa de órdenes del archivo (una por línea), enviada por el navegador.
+      const codigos = (codigosBytes ? codigosBytes.toString("utf8") : "")
+        .split(/\r?\n/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+      if (codigos.length === 0) {
+        res.status(400).json({ error: "SIN_CODIGOS", details: "No llegó la lista de órdenes del archivo; no se eliminó nada." });
+        return;
+      }
+      const r = await prisma.workOrder.deleteMany({
+        where: { code: { notIn: [...new Set(codigos)] }, status: { not: "DEVUELTA" } }
+      });
+      eliminadas = r.count;
+      writeLog(`INFO: Cargue por lotes ${job.id}: eliminadas ${r.count} órdenes que no estaban en el archivo`);
+    }
+
+    const n = (k: string) => t[k] ?? 0;
+    const message =
+      job.type === "ACTUALIZACION"
+        ? `Procesados: ${n("count")} actualizados, ${n("skipped")} sin cambios, ${n("errors")} errores` +
+          (eliminadas !== null ? `. Eliminadas ${eliminadas} órdenes que no venían en el archivo` : "")
+        : job.type === "DEVOLUCIONES"
+          ? `Proceso de Devoluciones finalizado. ${n("deleted")} eliminadas, ${n("count")} actualizadas, ${n("ignored")} omitidas.`
+          : job.type === "ACTIVIDADES_BAREMO"
+            ? `Actividades Baremo: ${n("created")} creadas, ${n("updated")} actualizadas, ${n("unchanged")} sin cambios.`
+            : `Recorrido Incrementos: ${n("created")} creadas, ${n("updated")} actualizadas, ${n("unchanged")} sin cambios.`;
+
+    const result = {
+      message: `${message} (${estado.totalLotes} lotes, ${estado.totalFilas} filas)`,
+      ...t,
+      eliminadas,
+      errors: n("errors"),
+      errorDetails: estado.errorDetails,
+      lotes: estado.totalLotes
+    };
+    await finishJob(job.id, { ok: true, result });
+    writeLog(`INFO: Cargue por lotes ${job.id} cerrado. ${message}`);
+    res.json(result);
   }
 );
