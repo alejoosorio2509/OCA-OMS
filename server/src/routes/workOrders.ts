@@ -606,6 +606,24 @@ async function enrichWorkOrders(
   });
 }
 
+// Para informes (p. ej. Informe de exclusión por tiempos): órdenes con el MISMO cálculo de
+// días gestión / días pasados / cumplimiento que muestra la pantalla de Órdenes.
+export async function loadEnrichedOrdersForReport(where: Prisma.WorkOrderWhereInput) {
+  const maps = await loadCalendarMaps();
+  const base = await prisma.workOrder.findMany({
+    where,
+    orderBy: [{ assignedAt: "asc" }, { code: "asc" }],
+    include: {
+      createdBy: { select: { id: true, name: true, email: true } },
+      assignee: { select: { id: true, name: true, email: true } }
+    }
+  });
+  const items = await enrichWorkOrders(base, maps.inicioMap, maps.finMap, maps.finNumberToDate, maps.maxFinNumber);
+  return { items, maps };
+}
+
+export { normalizeDay as normalizeBogotaDay };
+
 // Excluye de Programación y Actualización las órdenes cuya Oportunidad / ANS empiece por "AT"
 const EXCLUDE_AT_OPORTUNIDAD: Prisma.WorkOrderWhereInput = {
   OR: [{ oportunidad: null }, { NOT: { oportunidad: { startsWith: "AT", mode: "insensitive" } } }]

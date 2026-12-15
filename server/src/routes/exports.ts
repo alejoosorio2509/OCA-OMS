@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../prisma.js";
 import { getCalendarRows } from "../calendarCache.js";
 import { requireAuth, requirePermission } from "../auth.js";
+import { informeExclusionHandler } from "./informeExclusion.js";
 import type { Prisma, WorkOrderStatus } from "@prisma/client";
 
 export const exportsRouter = Router();
@@ -1051,6 +1052,10 @@ exportsRouter.get("/devoluciones.csv", requireAuth, requirePermission("EXPORTES"
   res.send(csv);
 });
 
+// Informe de exclusión por tiempos (Excel con Resumen por OT, Detalle novedades, Historial y Criterios).
+exportsRouter.get("/historial.xlsx", requireAuth, requirePermission("EXPORTES"), informeExclusionHandler);
+
+// Export plano anterior (se conserva por compatibilidad).
 exportsRouter.get("/historial.csv", requireAuth, requirePermission("EXPORTES"), async (req, res) => {
   const parsed = dateRangeSchema.safeParse(req.query);
   if (!parsed.success) {
