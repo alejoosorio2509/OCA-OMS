@@ -1,8 +1,9 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import type { NextFunction, Request, Response } from "express";
+import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
 
 // Medición del egress de Supabase: cuántas consultas, filas y bytes (aprox.) trae cada ruta de la API.
 // Se acumula en memoria y se guarda cada 10 minutos en la tabla "EgressStat" (una fila por día y ruta).
+// Cada ruta tiene una fila con sus "requests" y, debajo, una fila por operación ("ruta › tabla.operación").
 // Para verlo, en Supabase > SQL Editor:
 //   select day, route, requests, queries, rows, pg_size_pretty(bytes) as datos
 //   from "EgressStat" where day >= current_date - 7 order by bytes desc limit 30;
@@ -48,6 +49,17 @@ export function routeLabel(method: string, path: string) {
   return `${method} /${parts.join("/")}`;
 }
 
+// Las subidas de archivo (multer) pierden el contexto de la ruta al terminar de recibir el archivo.
+// Envolver el middleware de subida con conRuta() lo conserva, para que la medición sepa de qué ruta viene.
+export function conRuta(mw: RequestHandler): RequestHandler {
+  return (req, res, next) => mw(req, res, AsyncResource.bind(next));
+}
+
+// Igual que conRuta, para un callback suelto (p. ej. upload.single(...)(req, res, callback)).
+export function mantenerRuta<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+  return AsyncResource.bind(fn);
+}
+
 export function egressMiddleware(req: Request, _res: Response, next: NextFunction) {
   const route = routeLabel(req.method, req.path);
   acc(route).requests++;
@@ -74,11 +86,12 @@ function estimateBytes(result: unknown): { rows: number; bytes: number } {
   }
 }
 
-export function recordQuery(result: unknown) {
+export function recordQuery(result: unknown, model?: string, operation?: string) {
   const ctx = als.getStore();
   if (ctx?.skipBump) return;
   const { rows, bytes } = estimateBytes(result);
-  const a = acc(ctx?.route ?? "sin-ruta (arranque o tareas)");
+  const route = ctx?.route ?? "sin-ruta (arranque o tareas)";
+  const a = acc(`${route} › ${model ?? "sql"}.${operation ?? "?"}`);
   a.queries++;
   a.rows += rows;
   a.bytes += bytes;

@@ -29,7 +29,7 @@ export const prisma = base.$extends({
   query: {
     async $allOperations({ model, operation, args, query }) {
       const result = await query(args);
-      recordQuery(result);
+      recordQuery(result, model, operation);
       if (WRITE_OPS.has(operation)) {
         const ctx = currentCtx();
         const count =
